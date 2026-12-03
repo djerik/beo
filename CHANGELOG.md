@@ -5,6 +5,8 @@ the application share one version.
 
 ## Unreleased
 
+## 0.2.0 — 2026-12-03
+
 ### Fixed
 
 - **The app no longer closes when the disc player is opened.** The answer

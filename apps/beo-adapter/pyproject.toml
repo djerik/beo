@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "beo-adapter"
-version = "0.1.0"
+version = "0.2.0"
 description = "A Raspberry Pi as a product the Bang & Olufsen app accepts, with or without a classic Master Link machine behind it"
 readme = "README.md"
 requires-python = ">=3.9"

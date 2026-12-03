@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "beo-networklink"
-version = "0.1.0"
+version = "0.2.0"
 description = "Bang & Olufsen NetworkLink: beocore XMPP sessions, FPS audio transport, PTP, mDNS discovery, the source and listener roles, the shared configuration and the nSDK client"
 readme = "README.md"
 requires-python = ">=3.9"
