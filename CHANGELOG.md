@@ -7,6 +7,12 @@ the application share one version.
 
 ### Fixed
 
+- **The app no longer closes when the disc player is opened.** The answer
+  to what is playing now has the playing item under `content`, beside its
+  `id`, as the app's own description of it has. It was the flat item from
+  the browse list, which older versions of the app accepted because they
+  read only the `id`; newer versions read the item itself, found nothing,
+  and closed.
 - **Other products can now find this one's address.** The product's
   announcement to other products carries its jid as the service's name,
   and the products ask for that name as one label, dots and all. zeroconf

@@ -986,6 +986,19 @@ def content_items(start_with=""):
     return PROFILE.content_items(start_with)
 
 
+def active_content():
+    """GET api/v1/content/active -> MozartContentItemWithId {id, content}
+
+    Not the flat item the browse list holds: the item sits under content, and
+    an app that reads content.contentUri finds nothing in a flat answer.
+    """
+    uri = active_or_pending_content_uri()
+    item = content_items()[uri]
+    return {"id": uri,
+            "content": {k: item[k] for k in ("contentUri", "label", "categories", "source")
+                        if k in item}}
+
+
 # Labels the app has renamed via PUT api/v1/remote/{id}; a real product
 # persists them (docs/app-protocol.md §3).
 _remote_labels: dict[str, str] = {}
@@ -1217,7 +1230,7 @@ GET_ROUTES = {
          "friendlyName": FRIENDLY, "audioTransport": OUR_TRANSPORT}
         if _beolink_listeners else NO_CONTENT),
 
-    "/api/v1/content/active": lambda: content_items()[active_or_pending_content_uri()],
+    "/api/v1/content/active": lambda: active_content(),
     "/api/v1/beolink/enabled": lambda: {"value": True},
     "/api/v1/beolink/self": lambda: {"jid": f"{TYPE_NUMBER}.{ITEM_NUMBER}.{SERIAL}"
                                             "@products.bang-olufsen.com",
