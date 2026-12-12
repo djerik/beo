@@ -17,15 +17,17 @@
   --bg: #f4f3f0; --panel: #ffffff; --text: #1d1d1b; --muted: #6f6e69;
   --line: #e2e0da; --accent: #1d1d1b; --accent-text: #ffffff; --on: #b5651d;
 }
+:root[data-theme=dark] { --bg: #151515; --panel: #1f1f1f; --text: #ecebe7; --muted: #9a9892;
+  --line: #2e2e2e; --accent: #ecebe7; --accent-text: #151515; --on: #e0a060; }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #151515; --panel: #1f1f1f; --text: #ecebe7; --muted: #9a9892;
+  :root:not([data-theme=light]) { --bg: #151515; --panel: #1f1f1f; --text: #ecebe7; --muted: #9a9892;
           --line: #2e2e2e; --accent: #ecebe7; --accent-text: #151515; --on: #e0a060; }
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--text); }
 body {
   font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  padding: max(16px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+  padding: max(16px, env(safe-area-inset-top)) 16px calc(84px + env(safe-area-inset-bottom));
   max-width: 480px; margin: 0 auto;
 }
 header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -45,6 +47,7 @@ button {
   border-radius: 999px; padding: 8px 14px; cursor: pointer; -webkit-tap-highlight-color: transparent;
 }
 button:active { opacity: .6; }
+button:disabled { opacity: .4; cursor: default; }
 button.round { width: 52px; height: 52px; padding: 0; display: grid; place-items: center; }
 button.main { width: 64px; height: 64px; background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 button.wide { width: 100%; padding: 12px; }
@@ -60,12 +63,38 @@ input[type=range] { flex: 1; accent-color: var(--accent); }
 .peer .name { flex: 1; min-width: 0; }
 .peer label { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: .85rem; flex: none; }
 .peer input[type=checkbox] { accent-color: var(--on); width: 18px; height: 18px; margin: 0; }
-h2.fold { display: flex; justify-content: space-between; gap: 12px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-h2.fold .summary { font-weight: 400; letter-spacing: 0; text-transform: none; text-align: right;
-                   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-section.folded h2 { margin-bottom: 0; }
-section.folded .body, section:not(.folded) .summary { display: none; }
+.peer-volume { display: flex; align-items: center; gap: 8px; margin: -2px 0 6px; }
+.peer-volume input { flex: 1; accent-color: var(--accent); }
+.peer-volume button { padding: 4px 10px; font-size: .85rem; }
 .hint { color: var(--muted); font-size: .85rem; margin: 8px 0 0; }
+nav.tabs { position: fixed; left: 0; right: 0; bottom: 0; background: var(--panel); border-top: 1px solid var(--line);
+           padding-bottom: env(safe-area-inset-bottom); z-index: 5; }
+nav.tabs div { max-width: 480px; margin: 0 auto; display: flex; }
+nav.tabs button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px; border: 0; border-radius: 0;
+                  min-height: 58px; padding: 6px 2px; font-size: 11px; color: var(--muted); }
+nav.tabs svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+nav.tabs button.on { color: var(--text); }
+.field { display: block; margin: 12px 0 4px; font-size: .85rem; color: var(--muted); }
+.field:first-of-type { margin-top: 0; }
+input[type=text], select { width: 100%; font: inherit; color: var(--text); background: var(--bg);
+                           border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; }
+.switch { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+h2 + .switch, .switch:first-child { border-top: 0; padding-top: 0; }
+.switch .grow { flex: 1; min-width: 0; }
+.switch input { accent-color: var(--on); width: 20px; height: 20px; margin: 0; flex: none; }
+.seg { display: flex; gap: 6px; }
+.seg button { flex: 1; }
+.seg button.on, button.pri { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+a.btn { font: inherit; color: var(--text); border: 1px solid var(--line); border-radius: 999px; padding: 8px 14px;
+        text-decoration: none; display: inline-block; }
+a.btn.pri { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.msg { font-size: .85rem; color: var(--muted); margin-top: 8px; white-space: pre-wrap; }
+.msg:empty { display: none; }
+pre.log { font-size: .7rem; line-height: 1.35; white-space: pre-wrap; word-break: break-all; max-height: 55vh; overflow: auto; margin: 0; }
+table.diag { width: 100%; border-collapse: collapse; font-size: .85rem; }
+table.diag td { padding: 4px 0; vertical-align: top; overflow-wrap: anywhere; }
+table.diag td:first-child { color: var(--muted); width: 38%; padding-right: 10px; }
 [hidden] { display: none !important; }
 </style>
 </head>
@@ -77,6 +106,8 @@ section.folded .body, section:not(.folded) .summary { display: none; }
   </button>
 </header>
 <div class="status" id="status"></div>
+
+<div id="v-now">
 
 <section>
   <div class="now">
@@ -126,9 +157,12 @@ section.folded .body, section:not(.folded) .summary { display: none; }
   <p class="hint" id="listen-hint" data-t="listenHint">The sound arrives a few seconds after it plays.</p>
   <audio id="audio" preload="none"></audio>
 </section>
+</div>
+
+<div id="v-peers" hidden>
 
 <section id="in-section">
-  <h2 class="fold" id="in-head"><span data-t="join">Listen to another product</span><span class="summary" id="in-summary"></span></h2>
+  <h2 data-t="join">Listen to another product</h2>
   <div class="body">
     <div class="peers" id="peers"></div>
     <p class="hint" id="no-peers" data-t="noPeers">No other products found yet.</p>
@@ -136,13 +170,106 @@ section.folded .body, section:not(.folded) .summary { display: none; }
 </section>
 
 <section id="out-section">
-  <h2 class="fold" id="out-head"><span data-t="playOn">Play on other products</span><span class="summary" id="out-summary"></span></h2>
+  <h2 data-t="playOn">Play on other products</h2>
   <div class="body">
     <div class="peers" id="targets"></div>
     <p class="hint" id="no-targets" data-t="noPeers">No other products found yet.</p>
     <p class="hint" data-t="playOnHint">A ticked product plays along every time this one is switched on.</p>
   </div>
 </section>
+
+</div>
+
+<div id="v-settings" hidden>
+<section>
+  <h2 data-t="thisProduct">This product</h2>
+  <label class="field" for="s_name" data-t="name">Name</label>
+  <input type="text" id="s_name" maxlength="40" autocomplete="off">
+  <label class="field" for="s_product" data-t="productType">Product type</label>
+  <select id="s_product"></select>
+  <p class="hint" data-t="productTypeHint">The app sees another product after a change, and has to be closed and opened again.</p>
+</section>
+<section>
+  <h2 data-t="network">Other products</h2>
+  <label class="switch"><span class="grow"><span data-t="beolink">Offer the music to other products</span><br><span class="sub" data-t="beolinkHint">Other products can play what this one plays.</span></span><input type="checkbox" id="s_beolink"></label>
+  <label class="switch"><span class="grow"><span data-t="listenSetting">Play other products' music</span><br><span class="sub" data-t="listenHint2">This product can join what another one plays.</span></span><input type="checkbox" id="s_listen"></label>
+  <label class="switch"><span class="grow"><span data-t="enrol">Add itself to the network</span><br><span class="sub" data-t="enrolHint">Without this, other products do not offer to play to it.</span></span><input type="checkbox" id="s_enrol"></label>
+</section>
+<section id="recognition-row" hidden>
+  <h2 data-t="showing">What it shows</h2>
+  <label class="switch"><span class="grow"><span data-t="recognition">Recognise the music</span><br><span class="sub" id="recognition-hint"></span></span><input type="checkbox" id="recognition"></label>
+</section>
+<section id="display-row" hidden>
+  <h2 data-t="machineDisplay">The machine's display</h2>
+  <label class="field" data-t="displayText">What it is sent</label>
+  <div class="seg" id="displayText"><button data-v="full" data-t="displayFull">Artist and title</button><button data-v="place" data-t="displayPlace">Where it plays</button></div>
+  <p class="sub" id="display-hint"></p>
+  <label class="field" data-t="displayScroll">Text wider than the display</label>
+  <div class="seg" id="displayScroll"><button data-v="off" data-t="scrollOff">Still</button><button data-v="slow" data-t="scrollSlow">Slow</button><button data-v="normal" data-t="scrollNormal">Normal</button><button data-v="fast" data-t="scrollFast">Fast</button></div>
+</section>
+<section>
+  <h2 data-t="soundOut">Sound</h2>
+  <label class="field" for="s_speaker" data-t="speaker">Own output, beside the machine</label>
+  <select id="s_speaker"></select>
+</section>
+<section>
+  <h2 data-t="appearance">Appearance</h2>
+  <div class="seg" id="themeSeg"><button data-v="auto" data-t="themeAuto">Automatic</button><button data-v="light" data-t="themeLight">Light</button><button data-v="dark" data-t="themeDark">Dark</button></div>
+</section>
+<section>
+  <h2 data-t="logging">Logging</h2>
+  <select id="s_loglevel" aria-label="Log level"></select>
+</section>
+<section>
+  <label class="switch"><span class="grow"><span data-t="restartNow">Restart right away</span><br><span class="sub" data-t="restartNowHint">Otherwise the product restarts with the new settings when the music stops.</span></span><input type="checkbox" id="s_force"></label>
+  <div class="actions"><button class="pri" id="saveSettings" data-t="save">Save</button><button id="restartBtn" data-t="restart">Restart</button></div>
+  <div class="msg" id="m_settings"></div>
+</section>
+</div>
+
+<div id="v-update" hidden>
+<section>
+  <h2 data-t="software">Software</h2>
+  <div class="title" id="u_ver"></div>
+  <div class="sub" id="u_state"></div>
+  <label class="switch" id="u_playing" hidden><span class="grow"><span data-t="updateAnyway">Update while music plays</span><br><span class="sub" data-t="updateAnywayHint">The update restarts the product, and the music stops.</span></span><input type="checkbox" id="u_force"></label>
+  <div class="actions"><button id="u_check" data-t="check">Check for updates</button><button class="pri" id="u_latest" data-t="installLatest">Install latest</button></div>
+  <div class="msg" id="m_update"></div>
+</section>
+<section>
+  <h2 data-t="releases">Releases</h2>
+  <div class="peers" id="u_versions"></div>
+  <p class="hint" id="u_none" data-t="noReleases">None known yet. Check for updates.</p>
+</section>
+<section id="u_logsec" hidden>
+  <h2 data-t="lastUpdate">Last update</h2>
+  <pre class="log" id="u_log"></pre>
+</section>
+</div>
+
+<div id="v-support" hidden>
+<section>
+  <h2 data-t="help">Help</h2>
+  <p class="hint" style="margin-top:0" data-t="supportHint">The support file holds what someone helping you needs: the product's state, its settings without keys or passwords, and its log. Download it and send it along.</p>
+  <div class="actions"><a class="btn pri" href="support" download data-t="supportFile">Support file</a></div>
+</section>
+<section>
+  <h2 data-t="diagnostics">Diagnostics</h2>
+  <table class="diag" id="diag"></table>
+</section>
+<section>
+  <h2 data-t="log">Log</h2>
+  <pre class="log" id="log"></pre>
+</section>
+</div>
+
+<nav class="tabs"><div id="tabs">
+  <button data-v="now"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l5.5-3.5z"/></svg><span data-t="tabNow">Playing</span></button>
+  <button data-v="peers"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="7" height="14" rx="2"/><rect x="14" y="5" width="7" height="14" rx="2"/><circle cx="6.5" cy="14" r="2"/><circle cx="17.5" cy="14" r="2"/></svg><span data-t="tabPeers">Products</span></button>
+  <button data-v="settings"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span data-t="settings">Settings</span></button>
+  <button data-v="update"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span data-t="tabUpdate">Update</span></button>
+  <button data-v="support"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5v.7M12 17h.01"/></svg><span data-t="tabSupport">Support</span></button>
+</div></nav>
 
 <script>
 "use strict";
@@ -156,7 +283,42 @@ const TEXT = {
     listeningTo: "Listening to %s", disc: "CD %s", track: "Track %s",
     playOn: "Play on other products", playOnHint: "A ticked product plays along every time this one is switched on.",
     auto: "Auto", playOnBtn: "Play on", starting: "Starting…", stop: "Stop",
-    notListening: "Not listening", playingOn: "Playing on %s", autoOn: "Auto: %s", nobody: "Nobody",
+    mute: "Mute", unmute: "Unmute",
+    settings: "Settings", recognition: "Recognise the music", on: "On", off: "Off",
+    recOn: "Title, artist and album are found from the sound; short snippets are sent to Shazam.",
+    recListening: "Listening to the disc that plays now.",
+    recOff: "Off: only the disc and track number are shown.",
+    machineDisplay: "The machine's display", displayText: "What it is sent",
+    displayFull: "Artist and title", displayPlace: "Where it plays",
+    displayFullHint: "Disc and track, or the station, then the artist and title when they are known.",
+    displayPlaceHint: "Only the disc and track, or the station.",
+    displayScroll: "Text wider than the display", scrollOff: "Still", scrollSlow: "Slow",
+    scrollNormal: "Normal", scrollFast: "Fast",
+    recMissing: "Not installed on this product.",
+    tabNow: "Playing", tabPeers: "Products", tabUpdate: "Update", tabSupport: "Support",
+    thisProduct: "This product", name: "Name", productType: "Product type",
+    productTypeHint: "The app sees another product after a change, and has to be closed and opened again.",
+    network: "Other products", beolink: "Offer the music to other products",
+    beolinkHint: "Other products can play what this one plays.",
+    listenSetting: "Play other products' music", listenHint2: "This product can join what another one plays.",
+    enrol: "Add itself to the network", enrolHint: "Without this, other products do not offer to play to it.",
+    showing: "What it shows",
+    soundOut: "Sound", speaker: "Own output, beside the machine", none: "None",
+    appearance: "Appearance", themeAuto: "Automatic", themeLight: "Light", themeDark: "Dark",
+    logging: "Logging", restartNow: "Restart right away",
+    restartNowHint: "Otherwise the product restarts with the new settings when the music stops.",
+    save: "Save", restart: "Restart", restarting: "Restarting…",
+    restartWaiting: "Saved. The product restarts when the music stops.", nothingChanged: "Nothing changed.",
+    notSaved: "Not saved: %s", software: "Software", updateAnyway: "Update while music plays",
+    updateAnywayHint: "The update restarts the product, and the music stops.",
+    check: "Check for updates", installLatest: "Install latest", install: "Install", releases: "Releases",
+    noReleases: "None known yet. Check for updates.", lastUpdate: "Last update",
+    running: "Running %s", latestIs: "Latest release: %s", noClone: "This copy has no history to update from; it is updated with deploy.",
+    edited: "Files here have been changed, so an update would refuse.", updating: "Updating…",
+    updateStarted: "The update has started. The product restarts when it is done.", checking: "Checking…",
+    playingNow: "Music is playing.", help: "Help",
+    supportHint: "The support file holds what someone helping you needs: the product's state, its settings without keys or passwords, and its log. Download it and send it along.",
+    supportFile: "Support file", diagnostics: "Diagnostics", log: "Log",
   },
   da: {
     volume: "Lydstyrke", volumeOf: "Lydstyrke på %s", source: "Kilde", discs: "Diske", here: "Lyt her", listen: "Afspil i denne browser",
@@ -167,7 +329,42 @@ const TEXT = {
     listeningTo: "Lytter til %s", disc: "CD %s", track: "Spor %s",
     playOn: "Spil på andre produkter", playOnHint: "Et afkrydset produkt spiller med, hver gang denne tændes.",
     auto: "Auto", playOnBtn: "Spil på", starting: "Starter…", stop: "Stop",
-    notListening: "Lytter ikke med", playingOn: "Spiller på %s", autoOn: "Auto: %s", nobody: "Ingen",
+    mute: "Lyd fra", unmute: "Lyd til",
+    settings: "Indstillinger", recognition: "Genkend musikken", on: "Til", off: "Fra",
+    recOn: "Titel, kunstner og album findes ud fra lyden; korte uddrag sendes til Shazam.",
+    recListening: "Lytter til den disk, der spiller nu.",
+    recOff: "Fra: kun disk- og spornummer vises.",
+    machineDisplay: "Maskinens display", displayText: "Hvad det får sendt",
+    displayFull: "Kunstner og titel", displayPlace: "Hvor den spiller",
+    displayFullHint: "Disk og spor, eller stationen, og så kunstner og titel, når de kendes.",
+    displayPlaceHint: "Kun disk og spor, eller stationen.",
+    displayScroll: "Tekst bredere end displayet", scrollOff: "Stille", scrollSlow: "Langsom",
+    scrollNormal: "Normal", scrollFast: "Hurtig",
+    recMissing: "Ikke installeret på dette produkt.",
+    tabNow: "Spiller", tabPeers: "Produkter", tabUpdate: "Opdatering", tabSupport: "Support",
+    thisProduct: "Dette produkt", name: "Navn", productType: "Produkttype",
+    productTypeHint: "Appen ser et andet produkt efter en ændring og skal lukkes helt og åbnes igen.",
+    network: "Andre produkter", beolink: "Tilbyd musikken til andre produkter",
+    beolinkHint: "Andre produkter kan spille det, denne spiller.",
+    listenSetting: "Spil andre produkters musik", listenHint2: "Dette produkt kan lytte med på et andet.",
+    enrol: "Meld sig selv ind i netværket", enrolHint: "Uden dette tilbyder andre produkter ikke at spille til det.",
+    showing: "Hvad den viser",
+    soundOut: "Lyd", speaker: "Egen udgang ved siden af maskinen", none: "Ingen",
+    appearance: "Udseende", themeAuto: "Automatisk", themeLight: "Lys", themeDark: "Mørk",
+    logging: "Log", restartNow: "Genstart med det samme",
+    restartNowHint: "Ellers genstarter produktet med de nye indstillinger, når musikken stopper.",
+    save: "Gem", restart: "Genstart", restarting: "Genstarter…",
+    restartWaiting: "Gemt. Produktet genstarter, når musikken stopper.", nothingChanged: "Intet ændret.",
+    notSaved: "Ikke gemt: %s", software: "Software", updateAnyway: "Opdatér mens musikken spiller",
+    updateAnywayHint: "Opdateringen genstarter produktet, og musikken stopper.",
+    check: "Søg efter opdateringer", installLatest: "Installér seneste", install: "Installér", releases: "Udgivelser",
+    noReleases: "Ingen kendt endnu. Søg efter opdateringer.", lastUpdate: "Seneste opdatering",
+    running: "Kører %s", latestIs: "Seneste udgivelse: %s", noClone: "Denne kopi har ingen historik at opdatere fra; den opdateres med deploy.",
+    edited: "Filer her er ændret, så en opdatering ville afvise.", updating: "Opdaterer…",
+    updateStarted: "Opdateringen er startet. Produktet genstarter, når den er færdig.", checking: "Søger…",
+    playingNow: "Der spilles musik.", help: "Hjælp",
+    supportHint: "Supportfilen indeholder det, en der hjælper dig, har brug for: produktets tilstand, dets indstillinger uden nøgler og adgangskoder, og dets log. Hent den og send den med.",
+    supportFile: "Supportfil", diagnostics: "Diagnose", log: "Log",
   },
 };
 const T = TEXT[(navigator.language || "en").slice(0, 2)] || TEXT.en;
@@ -181,8 +378,12 @@ const s = { state: "idle", power: "on", meta: null, vol: null, peers: [], discs:
             // The other direction: who plays our sound, who is chosen to do so
             // whenever the product comes on, and which block the owner opened
             // against the state.
-            listeners: [], playOn: [], expanding: null, open: null, openFor: null,
-            playing: null, sourceState: "", sourceVol: null, progress: 0, sources: [] };
+            listeners: [], playOn: [], expanding: null,
+            playing: null, sourceState: "", sourceVol: null, progress: 0, sources: [],
+            recognition: null,
+            display: null,
+            // The volume of each speaker that plays along, asked of the speaker.
+            peerVol: {} };
 
 function api(path, body) {
   const opts = body === undefined ? {} :
@@ -252,6 +453,7 @@ async function load() {
   status();
   playOn();
   sources();
+  recognition();
 }
 
 // The machine's sources, and which plays. Picking one goes the way the app's
@@ -311,7 +513,7 @@ async function peers() {
 }
 async function listeners() {
   const l = await api("beolink/listeners");
-  if (l) { s.listeners = l.map(x => x.jid); render(); }
+  if (l) { s.listeners = l.map(x => x.jid); render(); peerVolumes(); }
 }
 async function playOn() {
   const p = await fetch("play-on").then(r => r.json()).catch(() => null);
@@ -320,7 +522,56 @@ async function playOn() {
 
 // ---- drawing ------------------------------------------------------------
 let dragging = false;
+// Whether the music is named from its sound. Asked again while the
+// settings are open, since whether it listens follows the machine.
+async function recognition() {
+  const r = await fetch("recognition").then(r => r.ok ? r.json() : null).catch(() => null);
+  if (r) { s.recognition = r; render(); }
+}
+function setRecognition(enabled) {
+  s.recognition = Object.assign({}, s.recognition, { enabled });
+  render();
+  return fetch("recognition", { method: "POST", headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({ enabled }) })
+    .then(r => r.json()).then(r => { s.recognition = r; render(); })
+    .catch(() => recognition());
+}
+// What the machine's display is sent over the bus, and how long text moves.
+async function displayChoice() {
+  const d = await fetch("display").then(r => r.ok ? r.json() : null).catch(() => null);
+  if (d) { s.display = d; render(); }
+}
+function setDisplay(part) {
+  s.display = Object.assign({}, s.display, part);
+  render();
+  return fetch("display", { method: "POST", headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify(part) })
+    .then(r => r.json()).then(d => { s.display = d; render(); })
+    .catch(() => displayChoice());
+}
+document.querySelectorAll("#displayText button").forEach(b => { b.onclick = () => setDisplay({ text: b.dataset.v }); });
+document.querySelectorAll("#displayScroll button").forEach(b => { b.onclick = () => setDisplay({ scroll: b.dataset.v }); });
+function renderDisplay() {
+  const d = s.display;
+  $("display-row").hidden = !d || !d.available;
+  if (!d) return;
+  document.querySelectorAll("#displayText button").forEach(b => b.classList.toggle("on", b.dataset.v === d.text));
+  document.querySelectorAll("#displayScroll button").forEach(b => b.classList.toggle("on", b.dataset.v === d.scroll));
+  $("display-hint").textContent = d.text === "place" ? T.displayPlaceHint : T.displayFullHint;
+}
+function renderSettings() {
+  renderDisplay();
+  const r = s.recognition;
+  $("recognition-row").hidden = !r;
+  if (!r) return;
+  $("recognition").checked = r.enabled;
+  $("recognition").disabled = !r.available && !r.enabled;
+  $("recognition-hint").textContent = !r.available ? T.recMissing
+    : !r.enabled ? T.recOff : r.listening ? T.recListening : T.recOn;
+}
+
 function render() {
+  renderSettings();
   const m = s.meta || {};
   const now = shown();
   const playing = now.playing;
@@ -379,18 +630,6 @@ function render() {
     return b;
   }));
 
-  // One block per direction, and the open one is the direction the product
-  // is in: a listener has nothing of its own to share, a source listens to
-  // nobody. The owner may open the other; the state's next change folds it back.
-  const direction = s.joined ? "in" : "out";
-  if (s.openFor !== direction) { s.open = null; s.openFor = direction; }
-  const open = s.open || direction;
-  $("in-section").classList.toggle("folded", open !== "in");
-  $("out-section").classList.toggle("folded", open !== "out");
-  const named = jids => jids.map(j => { const q = s.peers.find(p => p.jid === j); return q ? q.friendlyName : "…"; }).join(", ");
-  $("in-summary").textContent = s.joined ? T.listeningTo.replace("%s", peer ? peer.friendlyName : "…") : T.notListening;
-  $("out-summary").textContent = s.listeners.length ? T.playingOn.replace("%s", named(s.listeners))
-    : s.playOn.length ? T.autoOn.replace("%s", named(s.playOn)) : T.nobody;
 
   $("no-peers").hidden = s.peers.length > 0;
   $("peers").replaceChildren(...s.peers.map(p => {
@@ -415,7 +654,8 @@ function render() {
   }));
 
   $("no-targets").hidden = s.peers.length > 0;
-  $("targets").replaceChildren(...s.peers.map(p => {
+  // Rebuilt rows would take a slider from under the finger.
+  if (!peerDragging) $("targets").replaceChildren(...s.peers.flatMap(p => {
     const row = document.createElement("div");
     row.className = "peer";
     const name = document.createElement("span");
@@ -434,7 +674,8 @@ function render() {
     b.classList.toggle("listening", plays);
     b.onclick = () => plays ? unexpand(p.jid) : expand(p.jid);
     row.append(name, auto, b);
-    return row;
+    const vol = plays && s.peerVol[p.jid];
+    return vol ? [row, peerVolumeRow(p.jid, vol)] : [row];
   }));
 
   $("listen").textContent = s.wantAudio ? T.stopListen : T.listen;
@@ -523,8 +764,47 @@ function leave() {
   render();
   api("beolink/leave", {});
 }
-$("in-head").onclick = () => { s.open = "in"; render(); };
-$("out-head").onclick = () => { s.open = "out"; render(); };
+// Each speaker that plays along has its own volume, set in its own room.
+let peerDragging = false;
+async function peerVolumes() {
+  const got = await Promise.all(s.listeners.map(jid =>
+    fetch("peer/" + encodeURIComponent(jid) + "/volume").then(r => r.ok ? r.json() : null)
+      .catch(() => null)));
+  const vols = {};
+  s.listeners.forEach((jid, i) => { if (got[i]) vols[jid] = got[i]; });
+  s.peerVol = vols;
+  render();
+}
+setInterval(() => { if (s.listeners.length && !peerDragging) peerVolumes(); }, 3000);
+function setPeerVolume(jid, body) {
+  return fetch("peer/" + encodeURIComponent(jid) + "/volume", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+    .catch(() => {});
+}
+function peerVolumeRow(jid, vol) {
+  const row = document.createElement("div");
+  row.className = "peer-volume";
+  const slider = document.createElement("input");
+  slider.type = "range"; slider.min = 0; slider.max = vol.maximum; slider.value = vol.level;
+  slider.setAttribute("aria-label", T.volume);
+  let timer = null;
+  slider.oninput = () => {
+    peerDragging = true;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      s.peerVol[jid] = Object.assign({}, vol, { level: +slider.value });
+      setPeerVolume(jid, { level: +slider.value }).then(() => setTimeout(() => {
+        peerDragging = false; peerVolumes();
+      }, 800));
+    }, 120);
+  };
+  const mute = document.createElement("button");
+  mute.textContent = vol.muted ? T.unmute : T.mute;
+  mute.classList.toggle("listening", vol.muted);
+  mute.onclick = () => setPeerVolume(jid, { muted: !vol.muted }).then(peerVolumes);
+  row.append(slider, mute);
+  return row;
+}
 
 function setPlayOn(jids) {
   s.playOn = jids;
@@ -588,6 +868,164 @@ $("listen").onclick = () => {
   render();
 };
 
+// ---- tabs -------------------------------------------------------------------
+const VIEWS = ["now", "peers", "settings", "update", "support"];
+let view = "now";
+function show(v) {
+  if (!VIEWS.includes(v)) v = "now";
+  view = v;
+  VIEWS.forEach(x => { $("v-" + x).hidden = x !== v; });
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.v === v));
+  history.replaceState(null, "", v === "now" ? location.pathname : "#" + v);
+  if (v === "settings") loadSettings();
+  if (v === "update") loadUpdate();
+  if (v === "support") loadSupport();
+  window.scrollTo(0, 0);
+}
+document.querySelectorAll("#tabs button").forEach(b => { b.onclick = () => show(b.dataset.v); });
+// What is shown on a tab that is open is asked for again: it changes without a word.
+setInterval(() => {
+  if (view === "settings") recognition();
+  if (view === "support") loadSupport();
+  if (view === "update" && updating) loadUpdate();
+}, 5000);
+
+function post(path, body) {
+  return fetch(path, { method: "POST", headers: { "Content-Type": "application/json" },
+                       body: JSON.stringify(body || {}) })
+    .then(r => r.json().catch(() => ({})).then(j => Object.assign({ ok: r.ok }, j)))
+    .catch(() => ({ ok: false, error: T.offline }));
+}
+
+// ---- settings ---------------------------------------------------------------
+function fillSelect(id, setting, label) {
+  $(id).replaceChildren(...setting.choices.map(c => {
+    const o = document.createElement("option");
+    o.value = c; o.textContent = label(c); o.selected = c === setting.value;
+    return o;
+  }));
+}
+function fillSettings(j) {
+  const by = Object.fromEntries(j.settings.map(x => [x.key, x]));
+  $("s_name").value = by.BEO_NAME.value;
+  fillSelect("s_product", by.BEO_PRODUCT, c => by.BEO_PRODUCT.labels[c] || c);
+  $("s_beolink").checked = by.BEO_BEOLINK.value;
+  $("s_listen").checked = by.BEO_LISTEN.value;
+  $("s_enrol").checked = by.BEO_ENROL.value;
+  fillSelect("s_speaker", by.BEO_SPEAKER_DEVICE, c => c ? c.replace(/^plughw:CARD=([^,]+).*/, "$1") : T.none);
+  fillSelect("s_loglevel", by.BEO_LOG_LEVEL, c => c);
+  if (j.restartPending) $("m_settings").textContent = T.restartWaiting;
+}
+async function loadSettings() {
+  const j = await fetch("settings").then(r => r.ok ? r.json() : null).catch(() => null);
+  if (j) fillSettings(j);
+  recognition();
+  displayChoice();
+}
+function said(r) {
+  $("m_settings").textContent = !r.ok ? T.notSaved.replace("%s", r.error || T.offline)
+    : r.restart === "now" ? T.restarting : r.restart === "waiting" || r.restartPending ? T.restartWaiting
+    : T.nothingChanged;
+}
+$("saveSettings").onclick = async () => {
+  const r = await post("settings", { force: $("s_force").checked, settings: {
+    BEO_NAME: $("s_name").value, BEO_PRODUCT: $("s_product").value,
+    BEO_BEOLINK: $("s_beolink").checked, BEO_LISTEN: $("s_listen").checked,
+    BEO_ENROL: $("s_enrol").checked,
+    BEO_SPEAKER_DEVICE: $("s_speaker").value, BEO_LOG_LEVEL: $("s_loglevel").value } });
+  if (r.settings) fillSettings(r);
+  said(r);
+};
+$("restartBtn").onclick = async () => said(Object.assign(await post("restart", { force: $("s_force").checked }),
+                                                        { restartPending: true }));
+$("recognition").onchange = e => setRecognition(e.target.checked);
+
+// The look is the browser's own choice, kept in the browser.
+function applyTheme(t) {
+  if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+  else { t = "auto"; delete document.documentElement.dataset.theme; }
+  try { localStorage.setItem("theme", t); } catch (_) {}
+  document.querySelectorAll("#themeSeg button").forEach(b => b.classList.toggle("on", b.dataset.v === t));
+}
+document.querySelectorAll("#themeSeg button").forEach(b => { b.onclick = () => applyTheme(b.dataset.v); });
+try { applyTheme(localStorage.getItem("theme")); } catch (_) { applyTheme("auto"); }
+
+// ---- update -----------------------------------------------------------------
+let updating = false, update = null;
+function fillUpdate(j) {
+  update = j;
+  updating = !!j.running;
+  $("u_ver").textContent = T.running.replace("%s", j.version);
+  $("u_state").textContent = !j.clone ? T.noClone : j.edited ? T.edited : updating ? T.updating
+    : j.versions.length ? T.latestIs.replace("%s", j.versions[0]) : "";
+  const can = j.clone && !j.edited && !updating;
+  $("u_playing").hidden = !can || j.quiet;
+  $("u_latest").disabled = !can;
+  $("u_check").disabled = !j.clone;
+  $("u_none").hidden = j.versions.length > 0;
+  $("u_versions").replaceChildren(...j.versions.map(v => {
+    const row = document.createElement("div");
+    row.className = "peer";
+    const name = document.createElement("span");
+    name.className = "name";
+    name.textContent = v;
+    const b = document.createElement("button");
+    b.textContent = T.install;
+    b.disabled = !can;
+    b.onclick = () => install(v);
+    row.append(name, b);
+    return row;
+  }));
+  $("u_logsec").hidden = !j.log;
+  $("u_log").textContent = j.log || "";
+}
+async function loadUpdate() {
+  const j = await fetch("update").then(r => r.ok ? r.json() : null).catch(() => null);
+  if (j) fillUpdate(j);
+}
+$("u_check").onclick = async () => {
+  $("m_update").textContent = T.checking;
+  const j = await post("update/check");
+  if (j.versions) fillUpdate(j);
+  $("m_update").textContent = j.error || "";
+};
+async function install(version) {
+  const r = await post("update/install", { version, force: $("u_force").checked });
+  $("m_update").textContent = r.ok ? T.updateStarted : r.error === "playing" ? T.playingNow : (r.error || T.offline);
+  if (r.ok) { updating = true; setTimeout(loadUpdate, 2000); }
+}
+$("u_latest").onclick = () => install("");
+
+// ---- support ----------------------------------------------------------------
+async function loadSupport() {
+  const j = await fetch("diagnostics").then(r => r.ok ? r.json() : null).catch(() => null);
+  if (!j) return;
+  const name = jid => { const p = s.peers.find(x => x.jid.startsWith(jid)); return p ? p.friendlyName : jid; };
+  const ptp = j.ptp ? (j.ptp.grandmaster || "—") + (j.ptp.master_ip ? " @ " + j.ptp.master_ip : "")
+    + (j.ptp.master_changes ? " (" + j.ptp.master_changes + "×)" : "") : "—";
+  const conf = j.configuration ? name(j.configuration.heldBy) + " · " + j.configuration.products
+    + " · " + (j.configuration.ours || "—") : "—";
+  const rec = j.recognition ? (j.recognition.enabled ? T.on : T.off) + (j.recognition.listening ? " · " + T.recListening : "") : "—";
+  const rows = [
+    ["Version", j.version], [T.name, j.product], ["jid", j.jid], [T.productType, j.productType],
+    ["Host", j.hostname], ["State", [j.power, j.state].filter(Boolean).join(" · ")],
+    ["CD", j.disc ? T.disc.replace("%s", j.disc) + " · " + T.track.replace("%s", j.track) : "—"],
+    [T.playOn, j.listeners.map(name).join(", ") || "—"], [T.join, j.listeningTo ? name(j.listeningTo) : "—"],
+    [T.tabPeers, j.peers], ["PTP", ptp], ["Configuration", conf], [T.recognition, rec],
+  ];
+  $("diag").replaceChildren(...rows.map(([k, v]) => {
+    const tr = document.createElement("tr");
+    const a = document.createElement("td"), b = document.createElement("td");
+    a.textContent = k; b.textContent = v === undefined || v === null ? "—" : String(v);
+    tr.append(a, b);
+    return tr;
+  }));
+  const pre = $("log"), atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
+  pre.textContent = j.log || "";
+  if (atEnd) pre.scrollTop = pre.scrollHeight;
+}
+
+show(location.hash.slice(1));
 connect();
 load();
 </script>

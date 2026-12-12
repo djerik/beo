@@ -217,3 +217,34 @@ def test_the_choice_is_kept_on_disk(tmp_path, monkeypatch):
     assert facade.set_play_on([SPEAKER["jid"], " ", SPEAKER["jid"], OWN]) == [SPEAKER["jid"], OWN]
     assert facade.play_on() == [SPEAKER["jid"], OWN]
     assert facade._stored_play_on() == [SPEAKER["jid"], OWN]
+
+
+class Recognizer:
+    def __init__(self):
+        self.closed, self.listening = False, True
+
+    def close(self):
+        self.closed = True
+
+
+def test_recognition_starts_and_stops_while_the_product_runs(out, monkeypatch):
+    made, forgotten = [], []
+    out.capture = object()
+    monkeypatch.setattr(out, "_recognizer", lambda: made.append(Recognizer()) or made[-1])
+    monkeypatch.setattr(facade, "forget_recognized", lambda cd=None: forgotten.append(cd))
+    out.recognizer = None
+    out.set_recognition(True)
+    out.set_recognition(True)
+    assert len(made) == 1 and out.recognizer is made[0], "switched on twice is one recognizer"
+    assert out.recognition_status()["running"] and out.recognition_status()["listening"]
+    out.set_recognition(False)
+    assert out.recognizer is None and made[0].closed and forgotten == [None], \
+        "switched off, what it named is no longer shown"
+    assert out.recognition_status()["running"] is False
+
+
+def test_without_a_sound_card_recognition_cannot_be_switched_on(out, monkeypatch):
+    monkeypatch.setattr(out, "_recognizer", lambda: Recognizer())
+    out.recognizer = None
+    out.set_recognition(True)
+    assert out.recognizer is None and out.recognition_status()["available"] is False

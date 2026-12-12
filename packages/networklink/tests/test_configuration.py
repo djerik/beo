@@ -152,3 +152,115 @@ def test_an_entry_that_no_longer_says_what_we_write_is_sent_again(monkeypatch):
     assert ensure(stale, monkeypatch) == configuration.REWRITTEN
     assert [a[:7] for a in stale.asked] == ["<_notif", "<Insert"]
     assert stale.asked[1] == configuration.insert_request(entry())
+
+
+def test_an_entry_marked_deleted_is_sent_again_above_every_revision(monkeypatch):
+    other = configuration.device_entry(ProductIdentity.from_jid(pinned.PEER_JID, "Other",
+                                                                "00:00:5e:00:53:02"), [SOURCES["CD"]])
+    gone = Leader('<config>%s</config><deleted><item name="Devices#1">'
+                  '<item name="%s"><data>61</data></item></item></deleted>'
+                  % (configuration.item("Devices#1", stamped(other)), KEY))
+    assert configuration.deleted_revision(gone.document, pinned.OUR_JID) == 61
+    assert configuration.deleted_revision(gone.document, pinned.PEER_JID) is None
+    assert configuration.highest_revision(gone.document) == 3640
+    assert ensure(gone, monkeypatch) == configuration.RESTORED
+    assert [a[:7] for a in gone.asked] == ["<_notif", "<Insert"]
+    sent = gone.asked[1]
+    assert sent == configuration.insert_request(entry(), 3641)
+    assert sent.count("</data>") == sent.count('<item name="_revision"><data>3641</data></item>') * 2
+
+
+def test_an_entry_deleted_above_every_value_is_sent_above_the_deletion(monkeypatch):
+    gone = Leader('<config><item name="Devices#1"></item></config><deleted><item name="Devices#1">'
+                  '<item name="%s"><data>61</data></item></item></deleted>' % KEY)
+    assert ensure(gone, monkeypatch) == configuration.RESTORED
+    assert gone.asked[1] == configuration.insert_request(entry(), 62)
+
+
+PEER = ProductIdentity.from_jid(pinned.PEER_JID, "Kitchen & Bath", "00:00:5e:00:53:02")
+PEER_KEY = configuration.key(PEER.full_jid())
+
+
+def network(*entries, deleted=""):
+    """A document as the leader answers a subscription, revisions and all."""
+    return ("<Subscribe><config>%s</config><deleted>%s</deleted><version>1</version></Subscribe>"
+            % (configuration.item("Devices#1", *(stamped(e) for e in entries)), deleted))
+
+
+def peer_entry():
+    """Two sources written in the opposite order of their numbers, one with a
+    connector, as a television writes it."""
+    e = configuration.device_entry(PEER, [STANDARD["linein"], SOURCES["CD"]])
+    e = (e.replace('<item name="Index#1"><data>0</data>', '<item name="Index#1"><data>x</data>')
+          .replace('<item name="Index#1"><data>1</data>', '<item name="Index#1"><data>0</data>')
+          .replace('<item name="Index#1"><data>x</data>', '<item name="Index#1"><data>1</data>'))
+    return e.replace('<item name="Type#1"><data>CD</data></item>',
+                     '<item name="Type#1"><data>CD</data></item>'
+                     '<item name="Connector#1"><data>101</data></item>')
+
+
+def test_every_entry_reads_as_a_product_with_its_sources_in_their_order():
+    doc = network(entry(), peer_entry())
+    found = configuration.entries(doc)
+    assert sorted(found) == sorted([IDENT.full_jid(), PEER.full_jid()])
+    product = configuration.beozone_product(PEER.full_jid(), found[PEER.full_jid()])
+    assert product["friendlyName"] == "Kitchen & Bath" and product["online"] is True
+    assert [s["id"] for s in product["source"]] == ["CD:%s" % PEER.full_jid(),
+                                                    "linein:%s" % PEER.full_jid()]
+    cd, linein = product["source"]
+    assert linein["recommendedIrMapping"] == [{"format": 0, "unit": 0, "command": 131},
+                                              {"format": 11, "unit": 0, "command": 131}]
+    assert linein["profile"] == "" and linein["inUse"] is True
+    assert linein["friendlyName"] == "Line-In"
+    assert cd["sourceType"] == {"type": "CD", "connector": 101}
+    assert cd["contentProtection"] == {"schemeList": ["NONE"]}
+    assert cd["embeddedBinary"] == {"schemeList": []}
+    assert product["_links"]["/relation/modify"] == {
+        "href": "./%s" % PEER.full_jid().replace("@", "%40")}
+    assert product["integrate"] is False and product["borrowSource"] is False
+
+
+def test_a_deleted_entry_is_not_read_as_a_product():
+    doc = network(peer_entry(), deleted='<item name="Devices#1"><item name="%s"><data>61</data>'
+                                         '</item></item>' % KEY)
+    assert list(configuration.entries(doc)) == [PEER.full_jid()]
+
+
+def mirror(document, who=("203.0.113.10", pinned.PEER_JID), monkeypatch=None):
+    monkeypatch.setattr(configuration.time, "sleep", lambda s: None)
+    leader = Leader(document)
+    return configuration.Mirror(IDENT, leader=lambda: who, session_factory=leader.session), leader
+
+
+def test_the_mirror_keeps_the_document_and_reads_only(monkeypatch, caplog):
+    m, leader = mirror(network(entry(), peer_entry()), monkeypatch=monkeypatch)
+    assert m.refresh() and len(m.entries()) == 2 and m.held_by == pinned.PEER_JID
+    assert all(a.startswith("<_notification-subscribe") for a in leader.asked)
+    leader.document = network(peer_entry(), deleted='<item name="Devices#1"><item name="%s">'
+                                                    '<data>61</data></item></item>' % KEY)
+    with caplog.at_level("WARNING"):
+        assert m.refresh()
+        assert m.refresh()
+    said = [r.getMessage() for r in caplog.records if "deleted at revision 61" in r.getMessage()]
+    assert len(said) == 1
+    assert list(m.entries()) == [PEER.full_jid()]
+
+
+def test_the_mirror_keeps_its_copy_when_the_leader_does_not_answer(monkeypatch):
+    m, leader = mirror(network(peer_entry()), monkeypatch=monkeypatch)
+    assert m.refresh()
+    leader.document = None
+    assert not m.refresh() and list(m.entries()) == [PEER.full_jid()]
+    m2, _ = mirror(network(peer_entry()), who=None, monkeypatch=monkeypatch)
+    assert not m2.refresh() and m2.entries() == {}
+
+
+def test_the_mirror_says_once_when_our_entry_goes(monkeypatch):
+    m, leader = mirror(network(entry(), peer_entry()), monkeypatch=monkeypatch)
+    told = []
+    m.on_own_missing = lambda: told.append(1)
+    assert m.refresh() and told == []
+    leader.document = network(peer_entry())
+    assert m.refresh() and m.refresh() and told == [1]
+    leader.document = network(entry(), peer_entry())
+    assert m.refresh() and told == [1]

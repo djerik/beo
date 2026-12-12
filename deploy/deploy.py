@@ -56,6 +56,10 @@ def bundle() -> tuple[bytes, list[str]]:
                 for fn in filenames:
                     if fn.endswith((".pyc", ".log", ".bak", ".pcapng", ".wav")):
                         continue
+                    # A worktree's .git is a file naming a directory on this
+                    # computer; on the Pi it would pass for a clone that is not there.
+                    if fn == ".git":
+                        continue
                     full = os.path.join(dirpath, fn)
                     arc = name + "/" + os.path.relpath(full, root).replace("\\", "/")
                     tar.add(full, arcname=arc)

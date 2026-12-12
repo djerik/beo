@@ -84,17 +84,24 @@ def _display_text(s: str, n: int = DISPLAY_TEXT_MAX) -> bytes:
 class SourceCenter:
     def __init__(self, bus: MlBus, *, auto_announce: bool = True, gap_s: float = 0.25,
                  clock_interval_s: float = 1800.0, page_s: float = 4.0,
-                 scroll_step_s: float = 0.2, scroll_hold_s: float = 2.0):
+                 scroll_step_s: Optional[float] = 0.2, scroll_hold_s: float = 2.0):
         self.bus = bus
         self.auto_announce = auto_announce
         self.gap_s = gap_s
         self.clock_interval_s = clock_interval_s
         # How long a line that fits stands, and how a wider one moves: still
         # at each end, one character at a time in between.
+        # No step and a wider line stands cut to the display's width.
         self.page_s, self.scroll_step_s, self.scroll_hold_s = page_s, scroll_step_s, scroll_hold_s
+        # Only the first line: where it plays, the disc and track or the
+        # station, without the artist and title after it.
+        self.first_line_only = False
         self._display_changed = threading.Event()
         self.metadata: Dict[str, Metadata] = {N_RADIO: Metadata(), N_MUSIC: Metadata()}
         self.active: Optional[str] = None
+        # Lines for a source of the machine's own, by its code: it shows text
+        # sent for the source it plays as it does for ours.
+        self.own: Optional[Tuple[int, Tuple[str, ...]]] = None
         self.on_request: List[Callable[[str], None]] = []
         self.on_standby: List[Callable[[str], None]] = []
         self.on_release: List[Callable[[str], None]] = []
@@ -204,6 +211,21 @@ class SourceCenter:
             md.lines = tuple(lines)
             self._display_changed.set()
 
+    def show_own(self, code: int, lines) -> None:
+        """What the display goes through while the machine plays a source of
+        its own, the one with this code; no lines and it is left to itself.
+        A network source that is playing comes first."""
+        own = (code, tuple(lines)) if lines else None
+        if own != self.own:
+            self.own = own
+            self._display_changed.set()
+
+    def display_style(self, first_line_only: bool, scroll_step_s: Optional[float]) -> None:
+        """Which lines the display goes through, and how a wider one moves:
+        one character every step, or with no step not at all."""
+        self.first_line_only, self.scroll_step_s = bool(first_line_only), scroll_step_s
+        self._display_changed.set()
+
     # An audio master with a 12-character display shows only the display-text
     # form and ignores the extended one; a newer one takes the extended form.
     def _display_loop(self) -> None:
@@ -216,27 +238,35 @@ class SourceCenter:
                 log.exception("display text failed")
 
     def _run_display(self) -> None:
-        """Send the active source's lines in turn until they change or it stops."""
-        source = self.active
-        if source is None:
+        """Send the lines in turn until they change or their source stops:
+        the active network source's, or else those for the machine's own."""
+        source, own = self.active, self.own
+        if source is not None:
+            md = self.metadata[source]
+            code, lines = SOURCES[source], md.lines or (md.text,)
+        elif own is not None:
+            code, lines = own
+        else:
             return
-        md = self.metadata[source]
-        lines = [t for t in (_display_text(l, DISPLAY_LINE_MAX).decode() for l in md.lines or (md.text,)) if t]
+        lines = [t for t in (_display_text(l, DISPLAY_LINE_MAX).decode() for l in lines) if t]
+        if self.first_line_only:
+            lines = lines[:1]
         if not lines:
             return
-        still = len(lines) == 1 and len(lines[0]) <= DISPLAY_WIDTH
+        still = len(lines) == 1 and (len(lines[0]) <= DISPLAY_WIDTH or self.scroll_step_s is None)
         while True:
             for line in lines:
                 for text, hold in self._frames(line):
-                    if self.active != source or self._stop.is_set() or self._display_changed.is_set():
+                    if (self.active != source or self.own != own or self._stop.is_set()
+                            or self._display_changed.is_set()):
                         return
-                    self.bus.send(self.display_text(SOURCES[source], text))
+                    self.bus.send(self.display_text(code, text))
                     if still or self._display_changed.wait(hold):
                         return
 
     def _frames(self, line: str) -> Iterator[Tuple[str, float]]:
-        if len(line) <= DISPLAY_WIDTH:
-            yield line, self.page_s
+        if len(line) <= DISPLAY_WIDTH or self.scroll_step_s is None:
+            yield line[:DISPLAY_WIDTH], self.page_s
             return
         last = len(line) - DISPLAY_WIDTH
         for i in range(last + 1):

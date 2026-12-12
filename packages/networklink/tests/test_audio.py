@@ -81,6 +81,31 @@ def test_fanout_subscribe_unsubscribe_starts_and_stops_source():
 
 
 
+def test_a_tap_hears_the_blocks_without_holding_the_capture():
+    class Src(Counting):
+        started = stopped = 0
+
+        def start(self):
+            self.started += 1
+
+        def stop(self):
+            self.stopped += 1
+    src = Src()
+    fo = Fanout(src, depth=2, paced=False)
+    tap = fo.tap("t", depth=16)
+    assert src.started == 0                             # a tap alone starts nothing
+    fo.subs["a"] = __import__("queue").Queue(maxsize=2)
+    for i in range(1, 8):
+        fo._distribute(bytes([i]) * 4248)
+    assert [tap.read_indexed()[0] for _ in range(7)] == list(range(7))   # its own depth: nothing lost
+    fo.subs.clear()
+    fo.subscribe("b")
+    fo.unsubscribe("b")
+    assert src.stopped == 1                             # the tap did not keep it running
+    fo.untap("t")
+    assert not fo.taps
+
+
 def test_timeline_restarts_when_the_capture_restarts():
     """The last listener leaves, time passes, a new one joins: its timeline
     starts when ITS capture starts. The reader of the run that ended used to

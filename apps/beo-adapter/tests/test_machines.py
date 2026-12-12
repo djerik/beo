@@ -159,7 +159,7 @@ def test_no_machine_takes_every_command_and_plays_nothing():
 
 
 def test_the_capture_card_comes_from_the_configuration_unless_said_by_hand(monkeypatch):
-    for name in ("BEO_NAME", "BEO_BEOLINK", "BEO_FAITHFUL"):
+    for name in ("BEO_NAME", "BEO_BEOLINK"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("BEO_CAPTURE_DEVICE", "hw:CARD=adc,DEV=0")
     assert adapter_main._settings_from_environment([]) == ["--beolink-device", "hw:CARD=adc,DEV=0"]
@@ -170,6 +170,7 @@ def test_the_capture_card_comes_from_the_configuration_unless_said_by_hand(monke
 def test_the_version_is_what_the_installer_wrote_down(monkeypatch, tmp_path):
     written = tmp_path / "version"
     monkeypatch.setenv("BEO_VERSION_FILE", str(written))
-    assert adapter_main._version() == "unknown"
+    from beo_adapter.admin import version
+    assert version() == "unknown"
     written.write_text("v1.2-3-gabc1234\n", encoding="utf-8")
-    assert adapter_main._version() == "v1.2-3-gabc1234"
+    assert version() == "v1.2-3-gabc1234"

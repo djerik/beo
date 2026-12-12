@@ -14,7 +14,6 @@ One file, `/etc/beo/product.env`, read by systemd:
     BEO_ML_PORT=/dev/ttyUSB0
     BEO_ML_INTERFACE=mdt1
     BEO_BEOLINK=1
-    BEO_FAITHFUL=1
     BEO_LISTEN=off
     BEO_ENROL=0
     BEO_PLAYBACK_DEVICE=hw:0,0
@@ -74,8 +73,34 @@ it.
 needs a capture device. Listening is built on it too, so it is also on for a
 product that only listens; expanding from that one finds nothing to capture.
 
-`BEO_FAITHFUL` shows only what the machine itself reports, a disc and a track
-number, instead of filling in titles and artists it cannot know.
+`BEO_RECOGNITION=on` names what the machine plays from its sound, whether it
+plays to other products or only in its own room: while a disc plays, the
+product asks the machine for its sound on Master Link and listens to it.
+Ten-second snippets go to Shazam; a name is shown
+once two of them agree. MusicBrainz then finds the release: the disc is the
+one on which every track named so far sits at the place the machine
+reported, which tells an album from a single or a compilation. The app gets
+the title and artist at once, and the album and cover when the release is
+known; the speakers get the same. MusicBrainz's answers and what each slot
+held are kept in `/var/lib/beo/recognition.json` (`BEO_RECOGNITION_CACHE`),
+so a disc played again is named the moment a track begins and confirmed by
+a single snippet; after the product was switched off that is only taken as
+expected, since discs may have been changed. The installer puts Shazam's library in
+`/opt/beo/recognition` when the setting is on.
+
+The product's page switches recognition on and off under Settings, at once
+and without a restart. That choice is kept in `/etc/beo/recognition`
+(`BEO_RECOGNITION_FILE`) and goes before `BEO_RECOGNITION`, which then only
+says what a new product starts with. The page can switch it on only where
+the installer has put Shazam's library, so on a product installed with the
+setting off, set it on and install again first.
+
+What the machine's display is sent is chosen under Settings too, at once:
+where it plays then the artist and title, or where it plays alone (the disc
+and track, or the station of another product's music); and whether text wider
+than the display's twelve characters scrolls, slowly, normally or fast, or
+stands cut to the display. The choice is kept in `/etc/beo/display`
+(`BEO_DISPLAY_FILE`).
 
 The rest are written as off. They need `BEO_BEOLINK`.
 

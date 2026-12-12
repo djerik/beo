@@ -1,14 +1,14 @@
 """beo-adapter service entry point.
 
     python -m beo_adapter.main                                  everything from the configuration
-    python -m beo_adapter.main --machine bs9000 --ml /dev/ttyUSB0 --beolink --faithful
+    python -m beo_adapter.main --machine bs9000 --ml /dev/ttyUSB0 --beolink
     python -m beo_adapter.main --machine none                   a plain speaker, nothing behind it
     python -m beo_adapter.main --machine bs9000 --ml none       the 9000's product, with no bus attached
     python -m beo_adapter.main --machine none --beolink --listen on --speaker-device plughw:CARD=Headphones,DEV=0
                                                                 a speaker other products play to
 
 Everything after the adapter's own options is passed to the facade
-(beo.mozart.facade.run), so --name, --ip, --port, --beolink-jid, --beolink-device, --faithful all work.
+(beo.mozart.facade.run), so --name, --ip, --port, --beolink-jid and --beolink-device all work.
 """
 from __future__ import annotations
 
@@ -68,16 +68,6 @@ def _default_log_level() -> str:
     return os.environ.get("BEO_LOG_LEVEL") or "INFO"
 
 
-def _version() -> str:
-    """What the installer found this to be: a release, a commit, or unknown
-    for a copy that came without its history."""
-    try:
-        with open(os.environ.get("BEO_VERSION_FILE", "/etc/beo/version"), encoding="utf-8") as f:
-            return f.read().strip() or "unknown"
-    except OSError:
-        return "unknown"
-
-
 def _settings_from_environment(rest):
     """Fill in what the configuration says, without overriding the command line.
 
@@ -95,9 +85,6 @@ def _settings_from_environment(rest):
     if os.environ.get("BEO_BEOLINK", "").strip() in ("1", "true", "yes", "on"):
         if "--beolink" not in out:
             out.append("--beolink")
-    if os.environ.get("BEO_FAITHFUL", "").strip() in ("1", "true", "yes", "on"):
-        if "--faithful" not in out:
-            out.append("--faithful")
     return out
 
 
@@ -206,7 +193,8 @@ def main(argv=None) -> int:
     # plain speaker, because a disc player in the app with no discs to play is
     # a promise nothing can keep.
     profile = profile_for(machine, mozart)
-    log.info("version: %s", _version())
+    from .admin import version
+    log.info("version: %s", version())
     log.info("product: %s (type %s%s)", mozart.display_name, mozart.type_number,
              "" if mozart.verified else ", not verified against the app")
     log.info("behind it: %s%s%s", machine.description if machine else "nothing, a plain speaker",
@@ -284,6 +272,7 @@ def main(argv=None) -> int:
                                   enrol=a.enrol,
                                   wireless=facade.OUR_TRANSPORT == "wireless").start()
             facade.set_beolink_in(listening)
+            facade.set_system_products_provider(listening.system_products)
             if web is not None:
                 web.listening = listening
         return out

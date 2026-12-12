@@ -73,7 +73,7 @@ From the repository root, with the packages on the path:
 
     python -m beo_adapter.main --machine none
     python -m beo_adapter.main --machine bs9000 --ml none
-    python -m beo_adapter.main --machine bs9000 --ml /dev/ttyUSB0 --beolink --faithful
+    python -m beo_adapter.main --machine bs9000 --ml /dev/ttyUSB0 --beolink
 
 The second form shows the 9000's product in the app with no bus attached,
 which is how the app side is tried without the machine. Port 80 has to be

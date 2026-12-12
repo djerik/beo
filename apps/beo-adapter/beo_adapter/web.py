@@ -14,6 +14,27 @@
                    through api/v1, as the app does.
     /web/play-on   GET the products that play along when this one is switched
                    on, {"jids": [...]}, and POST the same shape to choose them.
+    /web/peer/<jid>/volume
+                   GET a product's volume, {level, maximum, muted}, asked of
+                   the product, and POST {"level": n} or {"muted": b} to set
+                   it there: a speaker that plays along, turned up in its room.
+    /web/settings  GET the settings the page changes, POST {"settings": {KEY:
+                   value}, "force": b} to write them; the service restarts
+                   when the music stops, or at once with force.
+    /web/restart   POST {"force": b} to restart, or {"cancel": true}.
+    /web/update    GET the version and the releases; POST update/check to ask
+                   the repository, update/install {"version", "force"} to run
+                   deploy/update.sh.
+    /web/diagnostics, /web/support
+                   GET what someone helping wants to see, and the support
+                   file to download: that, the settings without secrets, the log.
+    /web/recognition
+                   GET whether the music is named from its sound, {enabled,
+                   running, listening, available}, and POST {"enabled": b} to
+                   switch it now; the choice is kept.
+    /web/display   GET what the machine's display is sent, {text: full|place,
+                   scroll: off|slow|normal|fast, available}, and POST either
+                   or both to change it now; the choice is kept.
     /web/stream    what the product plays, encoded once for every browser
                    that listens. An <audio> element plays it, and that keeps
                    playing on a locked phone where Web Audio is stopped.
@@ -38,8 +59,9 @@ import subprocess
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, Optional, Tuple
 
 from beo.networklink.fps import AudioFormat, FORMAT_44100
 
@@ -214,15 +236,17 @@ class WebStream:
         # BeolinkIn, where the product can listen to another.
         self.listening = None
         self.urlopen = urllib.request.urlopen
-        # The source's volume, as last read from it, and when.
-        self._volume: Optional[dict] = None
-        self._volume_at = 0.0
+        # A product's volume by its address, and when it was asked.
+        self._volumes: Dict[str, Tuple[float, Optional[dict]]] = {}
         self._clients: Dict[int, "queue.Queue"] = {}
         self._ids = itertools.count(1)
         self._network: Optional[_NetworkFeed] = None
         self._encoder: Optional[Encoder] = None
         self._feeding: Optional[threading.Event] = None
         self._lock = threading.Lock()
+        # The service's restart, when the owner has changed a setting.
+        from . import admin
+        self.restarter = admin.Restarter(self.quiet)
 
     @property
     def content_type(self) -> str:
@@ -377,12 +401,117 @@ class WebStream:
                 "sourceVolume": self.source_volume() if current is not None else None,
                 "join": getattr(listening, "last_join", None)}
 
+    def quiet(self) -> bool:
+        """Nothing plays, nobody listens to this product, and it listens to nobody."""
+        from beo.mozart import facade
+        current = getattr(getattr(self.listening, "role", None), "current", None)
+        return (facade._active.get("state") != "started" and not facade._beolink_listeners
+                and current is None)
+
+    def diagnostics(self) -> dict:
+        """What someone helping the owner wants to see first."""
+        from beo.mozart import facade
+        out = facade._beolink_out
+        clock = getattr(getattr(out, "role", None), "clock", None)
+        mirror = getattr(self.listening, "configuration", None)
+        current = getattr(getattr(self.listening, "role", None), "current", None)
+        configuration = None
+        if mirror is not None:
+            configuration = {"heldBy": mirror.held_by, "products": len(mirror.entries()),
+                             "ours": getattr(mirror, "_own_state", None)}
+        return {
+            "version": _version_now(),
+            "product": facade.FRIENDLY, "jid": "%s.%s.%s" % (facade.TYPE_NUMBER, facade.ITEM_NUMBER,
+                                                             facade.SERIAL),
+            "productType": facade.PRODUCT_TYPE, "hostname": facade.HOSTNAME.rstrip("."),
+            "state": facade._active.get("state"), "power": facade._power.get("value"),
+            "disc": facade._active.get("cd"), "track": facade._active.get("track"),
+            "listeners": list(facade._beolink_listeners),
+            "listeningTo": current.source_jid if current is not None else None,
+            "peers": len(facade.peers()),
+            "ptp": clock.status() if hasattr(clock, "status") else None,
+            "configuration": configuration,
+            "recognition": facade.recognition(),
+            "restartPending": self.restarter.pending,
+        }
+
+    def _serve_admin(self, request, name: str) -> bool:
+        """Settings, restart, update and support. True when the route was one of them."""
+        from . import admin
+        post = request.command != "GET"
+        try:
+            asked = json.loads(getattr(request, "body", b"") or b"{}") if post else {}
+        except ValueError:
+            asked = None
+        if post and not isinstance(asked, dict):
+            _send(request, 400, "text/plain", b"")
+            return True
+
+        def answer(body, code=200):
+            _send(request, code, "application/json", json.dumps(body).encode())
+
+        if name == "settings" and not post:
+            answer({"settings": admin.settings(), "restartPending": self.restarter.pending,
+                    "quiet": self.quiet()})
+        elif name == "settings":
+            try:
+                changes = admin.changes_for(asked.get("settings") or {})
+            except ValueError as e:
+                answer({"error": str(e)}, 400)
+                return True
+            restart = "none"
+            if changes:
+                try:
+                    admin.write_env(changes)
+                except OSError as e:
+                    answer({"error": "the settings could not be written: %s" % e}, 500)
+                    return True
+                log.warning("settings changed on the page: %s", ", ".join(sorted(changes)))
+                restart = self.restarter.request(bool(asked.get("force")))
+            answer({"settings": admin.settings(), "restart": restart,
+                    "restartPending": self.restarter.pending})
+        elif name == "restart" and post:
+            if asked.get("cancel"):
+                self.restarter.cancel()
+                answer({"restart": "none", "restartPending": False})
+            else:
+                answer({"restart": self.restarter.request(bool(asked.get("force"))),
+                        "restartPending": self.restarter.pending})
+        elif name == "update" and not post:
+            answer(dict(admin.update_state(version=_version_now()), quiet=self.quiet()))
+        elif name == "update/check" and post:
+            error = admin.fetch_versions()
+            answer(dict(admin.update_state(version=_version_now()), quiet=self.quiet(), error=error))
+        elif name == "update/install" and post:
+            if not asked.get("force") and not self.quiet():
+                answer({"error": "playing"}, 409)
+                return True
+            error = admin.start_update(str(asked.get("version") or ""), bool(asked.get("force")))
+            answer({"error": error} if error else {"started": True}, 409 if error else 200)
+        elif name == "diagnostics" and not post:
+            answer(dict(self.diagnostics(), log=admin.journal(150)))
+        elif name == "support" and not post:
+            body = admin.support_file(self.diagnostics()).encode()
+            request.send_response(200)
+            request.send_header("Content-Type", "text/plain; charset=utf-8")
+            request.send_header("Content-Disposition", 'attachment; filename="beo-support.txt"')
+            request.send_header("Content-Length", str(len(body)))
+            request.send_header("Cache-Control", "no-cache")
+            request.end_headers()
+            request.wfile.write(body)
+        else:
+            return False
+        return True
+
     def command_source(self, command: str) -> int:
         """Send a transport key to the product this one listens to. The HTTP
         status to answer the browser with: 409 when nothing is listened to."""
         if command not in BEOZONE_COMMANDS:
             return 404
-        return self._to_source(command, [
+        ip = self._source_ip()
+        if not ip:
+            return 409
+        return self._send_to(ip, command, [
             ("POST", ":8080/BeoZone/Zone/Stream/" + BEOZONE_COMMANDS[command], {}),
             ("POST", "/api/v1/playback/command/" + command, {})])
 
@@ -390,25 +519,29 @@ class WebStream:
         """The volume of the product this one listens to: level, top, muted.
 
         Asked of the source itself, because it tells its listeners its volume
-        once, on joining, and not when it changes. Kept a moment, since every
-        browser asks every few seconds.
+        once, on joining, and not when it changes.
         """
-        if time.monotonic() - self._volume_at < VOLUME_KEEP_S:
-            return self._volume
         ip = self._source_ip()
+        return self.volume_of(ip) if ip else None
+
+    def volume_of(self, ip: str) -> Optional[dict]:
+        """A product's volume, asked of the product: level, top, muted. Kept a
+        moment, since every browser asks every few seconds."""
+        at, kept = self._volumes.get(ip, (0.0, None))
+        if time.monotonic() - at < VOLUME_KEEP_S:
+            return kept
         volume = None
-        if ip:
-            body = self._read(ip, ":8080/BeoZone/Zone/Sound/Volume/Speaker")
-            if body and "speaker" in body:
-                sp = body["speaker"]
-                volume = {"level": sp["level"], "maximum": sp["range"]["maximum"],
-                          "muted": bool(sp["muted"])}
-            else:
-                body = self._read(ip, "/api/v1/sound/volume")
-                if body and "level" in body:
-                    volume = {"level": body["level"]["level"], "maximum": body["maximum"]["level"],
-                              "muted": bool(body["muted"]["muted"])}
-        self._volume, self._volume_at = volume, time.monotonic()
+        body = self._read(ip, ":8080/BeoZone/Zone/Sound/Volume/Speaker")
+        if body and "speaker" in body:
+            sp = body["speaker"]
+            volume = {"level": sp["level"], "maximum": sp["range"]["maximum"],
+                      "muted": bool(sp["muted"])}
+        else:
+            body = self._read(ip, "/api/v1/sound/volume")
+            if body and "level" in body:
+                volume = {"level": body["level"]["level"], "maximum": body["maximum"]["level"],
+                          "muted": bool(body["muted"]["muted"])}
+        self._volumes[ip] = (time.monotonic(), volume)
         return volume
 
     def _read(self, ip: str, route: str) -> Optional[dict]:
@@ -421,23 +554,26 @@ class WebStream:
     def set_source_volume(self, level=None, muted=None) -> int:
         """Set the volume of the product this one listens to: the room that
         plays, which is what a listener in a browser turns up and down."""
-        self._volume_at = 0.0
+        ip = self._source_ip()
+        return self.set_volume_of(ip, level, muted) if ip else 409
+
+    def set_volume_of(self, ip: str, level=None, muted=None) -> int:
+        """Set a product's volume, on the product: a speaker that plays along
+        is turned up and down in its own room."""
+        self._volumes.pop(ip, None)
         if level is not None:
-            return self._to_source("volume %s" % level, [
+            return self._send_to(ip, "volume %s" % level, [
                 ("PUT", ":8080/BeoZone/Zone/Sound/Volume/Speaker/Level", {"level": int(level)}),
                 ("POST", "/api/v1/sound/volume/level", {"level": int(level)})])
         if muted is not None:
-            return self._to_source("mute %s" % muted, [
+            return self._send_to(ip, "mute %s" % muted, [
                 ("PUT", ":8080/BeoZone/Zone/Sound/Volume/Speaker/Muted", {"muted": bool(muted)}),
                 ("POST", "/api/v1/sound/volume/mute", {"muted": bool(muted)})])
         return 400
 
-    def _to_source(self, what: str, routes) -> int:
-        """The first route the source takes. The older products answer on
+    def _send_to(self, ip: str, what: str, routes) -> int:
+        """The first route the product takes. The older products answer on
         8080 and a Mozart product on 80, and only one of them has the route."""
-        ip = self._source_ip()
-        if not ip:
-            return 409
         for method, route, body in routes:
             url = "http://%s%s" % (ip, route)
             req = urllib.request.Request(url, data=json.dumps(body).encode(), method=method,
@@ -449,6 +585,10 @@ class WebStream:
             except (urllib.error.URLError, OSError) as e:
                 log.info("%s not taken at %s (%s)", what, url, e)
         return 502
+
+    def _peer_ip(self, jid: str) -> Optional[str]:
+        from beo.mozart import facade
+        return facade.peer_by_jid(urllib.parse.unquote(jid)).get("ipAddress")
 
     def _source_ip(self) -> Optional[str]:
         from beo.mozart import facade
@@ -468,7 +608,27 @@ class WebStream:
             request.end_headers()
             return
         name = path[len(PREFIX):].lstrip("/") or "index.html"
+        if name in ADMIN_ROUTES and self._serve_admin(request, name):
+            return
         if request.command != "GET":
+            if name == "recognition":
+                from beo.mozart import facade
+                try:
+                    wanted = json.loads(getattr(request, "body", b"") or b"{}").get("enabled")
+                except (ValueError, AttributeError):
+                    wanted = None
+                if not isinstance(wanted, bool):
+                    return _send(request, 400, "text/plain", b"")
+                return _send(request, 200, "application/json",
+                             json.dumps(facade.set_recognition(wanted)).encode())
+            if name == "display":
+                from beo.mozart import facade
+                try:
+                    wanted = json.loads(getattr(request, "body", b"") or b"{}")
+                    shown = facade.set_display(wanted.get("text"), wanted.get("scroll"))
+                except (ValueError, AttributeError, TypeError):
+                    return _send(request, 400, "text/plain", b"")
+                return _send(request, 200, "application/json", json.dumps(shown).encode())
             if name == "play-on":
                 from beo.mozart import facade
                 try:
@@ -479,6 +639,16 @@ class WebStream:
                     return _send(request, 400, "text/plain", b"")
                 body = json.dumps({"jids": facade.set_play_on(wanted)}).encode()
                 return _send(request, 200, "application/json", body)
+            if name.startswith("peer/") and name.endswith("/volume"):
+                ip = self._peer_ip(name[len("peer/"):-len("/volume")])
+                if not ip:
+                    return _send(request, 404, "text/plain", b"")
+                try:
+                    wanted = json.loads(getattr(request, "body", b"") or b"{}")
+                except ValueError:
+                    return _send(request, 400, "text/plain", b"")
+                code = self.set_volume_of(ip, wanted.get("level"), wanted.get("muted"))
+                return _send(request, code, "application/json", b"{}")
             if name == "source/volume":
                 try:
                     wanted = json.loads(getattr(request, "body", b"") or b"{}")
@@ -498,6 +668,17 @@ class WebStream:
             from beo.mozart import facade
             return _send(request, 200, "application/json",
                          json.dumps({"jids": facade.play_on()}).encode())
+        if name == "recognition":
+            from beo.mozart import facade
+            return _send(request, 200, "application/json", json.dumps(facade.recognition()).encode())
+        if name == "display":
+            from beo.mozart import facade
+            return _send(request, 200, "application/json", json.dumps(facade.display()).encode())
+        if name.startswith("peer/") and name.endswith("/volume"):
+            ip = self._peer_ip(name[len("peer/"):-len("/volume")])
+            if not ip:
+                return _send(request, 404, "text/plain", b"")
+            return _send(request, 200, "application/json", json.dumps(self.volume_of(ip)).encode())
         if name == "sources":
             from beo.mozart import facade
             return _send(request, 200, "application/json",
@@ -537,6 +718,15 @@ def _serve_file(request, name: str) -> None:
         return _send(request, 404, "text/plain", b"")
     with open(os.path.join(PAGE_DIR, name), "rb") as f:
         _send(request, 200, STATIC_TYPES[ext], f.read())
+
+
+def _version_now() -> str:
+    from .admin import version
+    return version()
+
+
+ADMIN_ROUTES = ("settings", "restart", "update", "update/check", "update/install",
+                "diagnostics", "support")
 
 
 def _send(request, code: int, content_type: str, body: bytes) -> None:

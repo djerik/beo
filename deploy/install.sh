@@ -501,8 +501,9 @@ BEO_ML_INTERFACE=$ML_INTERFACE
 # device. Listening to other products is built on it too.
 BEO_BEOLINK=$BEOLINK
 
-# Show only what the machine actually reports, rather than filling gaps.
-BEO_FAITHFUL=1
+# on = name what the machine plays from its sound: title, artist, album and
+# cover in the app and on the speakers. Snippets of the sound go to Shazam.
+BEO_RECOGNITION=off
 
 # Let other products play to this one: on, off, or the addresses of products
 # to hold a session open to, comma separated. Needs BEO_BEOLINK.
@@ -530,6 +531,31 @@ BEO_LOG_LEVEL=INFO
 EOF
   echo "   wrote $CONF (serial $SERIAL)"
 fi
+
+echo "== music recognition"
+# Off unless the configuration asks for it, since snippets of the machine's
+# sound go to Shazam. shazamio needs numpy and more, so it lives in an
+# environment of its own that only the recognizer runs.
+RECOGNITION=$(sed -n "s/^BEO_RECOGNITION=//p" "$CONF" | tail -1)
+case "$RECOGNITION" in
+  1|on|yes|true)
+    RECENV=/opt/beo/recognition
+    missing=""
+    dpkg -s python3-venv >/dev/null 2>&1 || missing="$missing python3-venv"
+    # numpy's wheels for this board load OpenBLAS from the system.
+    dpkg -s libopenblas0 >/dev/null 2>&1 || missing="$missing libopenblas0"
+    if [ -n "$missing" ]; then
+      echo "   installing:$missing"
+      sudo apt-get install -y -q $missing
+    fi
+    if ! sudo "$RECENV/bin/python" -c "import shazamio" 2>/dev/null; then
+      echo "   putting shazamio in $RECENV"
+      { sudo python3 -m venv "$RECENV" && sudo "$RECENV/bin/pip" install -q shazamio; }         || echo "   could not install it: the product runs, without naming what plays"
+    fi
+    echo "   on, through $RECENV" ;;
+  *)
+    echo "   off; BEO_RECOGNITION=on in $CONF names what the machine plays" ;;
+esac
 
 echo "== service"
 # Which version this is, for the service to say in its log. Asked here, by

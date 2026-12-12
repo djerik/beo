@@ -19,29 +19,14 @@
     "totalDuration": 240
   },
   "metadata": {
-    "albumName": "Kind of Blue",
-    "artistName": "Miles Davis",
-    "title": "CD 1 · So What",
+    "albumName": "CD 1",
+    "artistName": "",
+    "title": "CD 1",
     "track": 1,
-    "trackCount": 5,
+    "trackCount": 12,
     "totalDuration": 240,
     "totalDurationSeconds": 240,
-    "art": [
-      {
-        "key": "512x512",
-        "size": "large",
-        "type": "image",
-        "hasLocalImage": false,
-        "url": "https://coverartarchive.org/release-group/8e8a594f-2175-38c7-a871-abb68ec363e7/front-500"
-      },
-      {
-        "key": "256x256",
-        "size": "medium",
-        "type": "image",
-        "hasLocalImage": false,
-        "url": "https://coverartarchive.org/release-group/8e8a594f-2175-38c7-a871-abb68ec363e7/front-500"
-      }
-    ],
+    "art": [],
     "bitdepth": 16,
     "bitrate": 1411,
     "samplerate": 44100,

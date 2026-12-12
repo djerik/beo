@@ -222,6 +222,10 @@ class Fanout:
     ``paced=True`` means the source blocks at real-time rate (ALSA); with
     ``paced=False`` (tone, file) the reader thread paces itself at
     ``format.interval_s``.
+
+    A tap hears the same blocks without being a listener: it neither starts
+    the capture nor keeps it running, so the sound card is released when the
+    last listener leaves whoever else is still reading along.
     """
 
     def __init__(self, source, *, depth: int = 64, paced: bool = True):
@@ -231,6 +235,7 @@ class Fanout:
         self.paced = paced
         self.dropped: Dict[str, int] = {}
         self.subs: Dict[str, "queue.Queue"] = {}
+        self.taps: Dict[str, "queue.Queue"] = {}
         self.blocks = 0
         # The capture timeline: block i was captured at origin_ns + i * interval_ns
         # (time.monotonic_ns). Every listener stamps the same PTS on the same
@@ -270,7 +275,7 @@ class Fanout:
                 self.origin_ns = time.monotonic_ns()
             item = (self.blocks, buf)
             self.blocks += 1
-            qs = list(self.subs.items())
+            qs = list(self.subs.items()) + list(self.taps.items())
         for key, q in qs:
             try:
                 q.put_nowait(item)
@@ -303,6 +308,19 @@ class Fanout:
             q = self.subs[key]
         self._ensure()
         return _Subscriber(self.format, q, self)
+
+    def tap(self, key: str, depth: int) -> _Subscriber:
+        """Read along with the listeners. ``depth`` is the tap's own: a reader
+        that works on long stretches needs room a listener must not have."""
+        with self._lock:
+            self.taps[key] = queue.Queue(maxsize=depth)
+            q = self.taps[key]
+        return _Subscriber(self.format, q, self)
+
+    def untap(self, key: str) -> None:
+        with self._lock:
+            self.taps.pop(key, None)
+            self.dropped.pop(key, None)
 
     def unsubscribe(self, key: str) -> None:
         with self._lock:

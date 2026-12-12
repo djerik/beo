@@ -188,3 +188,25 @@ def test_another_mozart_type_changes_type_number_but_not_the_adapter():
         assert facade.playback_sources()["items"][0]["id"].startswith("classicsAdapter://CD/")
     finally:
         facade._apply_profile(ClassicsAdapterProfile())
+
+
+def test_the_system_products_answer_for_the_whole_configuration():
+    """A product that lists only itself is reported as missing every other
+    product in the network, so it answers for the configuration: itself first,
+    then each other entry, online only if it has been heard from."""
+    heard = SYNTHETIC_PEERS[0]["jid"]
+    own = answer("/BeoZone/System/Products")["products"][0]["jid"]
+    facade.set_system_products_provider(lambda: [
+        {"jid": own, "friendlyName": "stale copy of ourselves", "online": False, "source": []},
+        {"jid": heard, "friendlyName": "Heard", "online": True, "source": []},
+        {"jid": "2730.1200322.90000099@products.bang-olufsen.com", "friendlyName": "Silent",
+         "online": True, "source": []},
+    ])
+    try:
+        products = answer("/BeoZone/System/Products")["products"]
+    finally:
+        facade.set_system_products_provider(None)
+    assert [p["friendlyName"] for p in products] == [facade.FRIENDLY, "Heard", "Silent"]
+    assert [p["online"] for p in products] == [True, True, False]
+    assert products[0]["source"][0]["id"].startswith("CD:")
+    assert len(answer("/BeoZone/System/Products")["products"]) == 1

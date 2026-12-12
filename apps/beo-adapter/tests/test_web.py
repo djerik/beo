@@ -415,3 +415,182 @@ def test_the_sources_are_listed_as_the_product_offers_them(monkeypatch):
     assert r.status == 200 and r.headers["Content-Type"] == "application/json"
     assert json.loads(r.wfile.getvalue()) == {"items": [{"id": "b-2", "name": "CD", "active": False},
                                                         {"id": "b-3", "name": "Radio", "active": True}]}
+
+
+class RecognitionSide:
+    """The BeoLink side as far as recognition goes."""
+
+    def __init__(self):
+        self.switched = []
+
+    def recognition_status(self):
+        return {"running": bool(self.switched and self.switched[-1]), "listening": False,
+                "available": True}
+
+    def set_recognition(self, on):
+        self.switched.append(on)
+
+
+class DisplaySide:
+    """The bus side as far as the machine's display goes."""
+
+    def __init__(self):
+        self.styles = []
+
+    def display_style(self, first_line_only, scroll_step_s):
+        self.styles.append((first_line_only, scroll_step_s))
+
+
+def test_the_display_is_chosen_from_the_page_and_the_choice_is_kept(monkeypatch, tmp_path):
+    from beo.mozart import facade
+    kept = tmp_path / "display"
+    monkeypatch.setattr(facade, "DISPLAY_FILE", str(kept))
+    side = DisplaySide()
+    monkeypatch.setattr(facade, "_ml", side)
+    s, _ = stream()
+    assert json.loads(get(s, "/web/display").wfile.getvalue()) == {
+        "text": "full", "scroll": "normal", "available": True}
+    r = Request("/web/display")
+    r.command, r.body = "POST", json.dumps({"scroll": "off"}).encode()
+    s.serve(r, "/web/display")
+    assert r.status == 200 and json.loads(r.wfile.getvalue())["scroll"] == "off"
+    r = Request("/web/display")
+    r.command, r.body = "POST", json.dumps({"text": "place"}).encode()
+    s.serve(r, "/web/display")
+    assert json.loads(r.wfile.getvalue()) == {"text": "place", "scroll": "off", "available": True}
+    assert side.styles == [(False, None), (True, None)]
+    assert json.loads(kept.read_text()) == {"text": "place", "scroll": "off"}
+    facade.set_ml_backend(side)
+    assert side.styles[-1] == (True, None), "a restart takes the kept choice up again"
+    bad = Request("/web/display")
+    bad.command, bad.body = "POST", json.dumps({"scroll": "sideways"}).encode()
+    s.serve(bad, "/web/display")
+    assert bad.status == 400
+
+
+def test_recognition_is_switched_from_the_page_and_the_choice_is_kept(monkeypatch, tmp_path):
+    from beo.mozart import facade
+    kept = tmp_path / "recognition"
+    monkeypatch.setattr(facade, "RECOGNITION_FILE", str(kept))
+    monkeypatch.setenv("BEO_RECOGNITION", "on")
+    out = RecognitionSide()
+    monkeypatch.setattr(facade, "_beolink_out", out)
+    s, _ = stream()
+    assert json.loads(get(s, "/web/recognition").wfile.getvalue())["enabled"] is True, \
+        "without a choice on the page, the configuration says"
+    r = Request("/web/recognition")
+    r.command, r.body = "POST", json.dumps({"enabled": False}).encode()
+    s.serve(r, "/web/recognition")
+    assert r.status == 200 and json.loads(r.wfile.getvalue()) == {
+        "enabled": False, "running": False, "listening": False, "available": True}
+    assert out.switched == [False] and kept.read_text().strip() == "off"
+    assert facade.recognition_wanted() is False, "the page's choice goes before the configuration"
+    r = Request("/web/recognition")
+    r.command, r.body = "POST", json.dumps({"enabled": True}).encode()
+    s.serve(r, "/web/recognition")
+    assert out.switched == [False, True] and json.loads(r.wfile.getvalue())["running"] is True
+    bad = Request("/web/recognition")
+    bad.command, bad.body = "POST", json.dumps({"enabled": "yes"}).encode()
+    s.serve(bad, "/web/recognition")
+    assert bad.status == 400 and out.switched == [False, True]
+
+
+def test_without_the_beolink_side_recognition_reads_as_not_running(monkeypatch, tmp_path):
+    from beo.mozart import facade
+    monkeypatch.setattr(facade, "RECOGNITION_FILE", str(tmp_path / "recognition"))
+    monkeypatch.delenv("BEO_RECOGNITION", raising=False)
+    monkeypatch.setattr(facade, "_beolink_out", None)
+    assert facade.recognition() == {"enabled": False, "running": False, "listening": False,
+                                    "available": False}
+
+
+def test_a_speaker_that_plays_along_has_its_volume_read_and_set_in_its_room(monkeypatch):
+    from beo.mozart import facade
+    s, _ = stream()
+    known = {"kitchen@x": {"ipAddress": "203.0.113.8"}}
+    monkeypatch.setattr(facade, "peer_by_jid", lambda jid: known.get(jid, {}))
+    asked = []
+
+    class Answer:
+        def __init__(self, body):
+            self.body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return json.dumps(self.body).encode()
+
+    def urlopen(req, timeout):
+        url = req if isinstance(req, str) else req.full_url
+        asked.append(((req.get_method(), json.loads(req.data)) if not isinstance(req, str) else "GET", url))
+        if ":8080" in url:
+            raise web.urllib.error.URLError("a Mozart product has no 8080")
+        return Answer({"level": {"level": 9}, "maximum": {"level": 90}, "muted": {"muted": False}})
+
+    s.urlopen = urlopen
+    r = get(s, "/web/peer/kitchen%40x/volume")
+    assert r.status == 200 and json.loads(r.wfile.getvalue()) == {"level": 9, "maximum": 90,
+                                                                  "muted": False}
+    assert asked[-1] == ("GET", "http://203.0.113.8/api/v1/sound/volume")
+    w = Request("/web/peer/kitchen%40x/volume")
+    w.command, w.body = "POST", json.dumps({"level": 20}).encode()
+    s.serve(w, "/web/peer/kitchen%40x/volume")
+    assert w.status == 200
+    assert asked[-1] == (("POST", {"level": 20}), "http://203.0.113.8/api/v1/sound/volume/level")
+    stranger = get(s, "/web/peer/nobody%40x/volume")
+    assert stranger.status == 404, "only a product the network has named is asked"
+
+
+def test_the_settings_are_written_and_the_restart_waits_for_the_music(monkeypatch, tmp_path):
+    from beo.mozart import facade
+    from beo_adapter import admin
+    env = tmp_path / "product.env"
+    env.write_text("BEO_NAME=Den\nBEO_PRODUCT=beolab-28\n", encoding="utf-8")
+    monkeypatch.setattr(admin, "ENV_FILE", str(env))
+    monkeypatch.setattr(admin, "sound_cards", lambda: [])
+    s, _ = stream()
+    restarts = []
+    s.restarter.request = lambda force=False: restarts.append(force) or ("now" if force else "waiting")
+    monkeypatch.setattr(facade, "_active", dict(facade._active, state="started"))
+    shown = json.loads(get(s, "/web/settings").wfile.getvalue())
+    assert {x["key"]: x["value"] for x in shown["settings"]}["BEO_NAME"] == "Den"
+    assert shown["quiet"] is False
+    r = Request("/web/settings")
+    r.command, r.body = "POST", json.dumps({"settings": {"BEO_NAME": "Kitchen", "BEO_ENROL": True}}).encode()
+    s.serve(r, "/web/settings")
+    assert r.status == 200 and json.loads(r.wfile.getvalue())["restart"] == "waiting"
+    assert admin.read_env(str(env)) == {"BEO_NAME": "Kitchen", "BEO_PRODUCT": "beolab-28",
+                                         "BEO_ENROL": "on"}
+    same = Request("/web/settings")
+    same.command, same.body = "POST", json.dumps({"settings": {"BEO_NAME": "Kitchen"}}).encode()
+    s.serve(same, "/web/settings")
+    assert json.loads(same.wfile.getvalue())["restart"] == "none" and restarts == [False]
+    bad = Request("/web/settings")
+    bad.command, bad.body = "POST", json.dumps({"settings": {"BEO_SERIAL": "1"}}).encode()
+    s.serve(bad, "/web/settings")
+    assert bad.status == 400 and admin.read_env(str(env))["BEO_NAME"] == "Kitchen"
+    now = Request("/web/restart")
+    now.command, now.body = "POST", json.dumps({"force": True}).encode()
+    s.serve(now, "/web/restart")
+    assert json.loads(now.wfile.getvalue())["restart"] == "now" and restarts == [False, True]
+
+
+def test_an_update_is_not_started_while_music_plays_unless_forced(monkeypatch):
+    from beo.mozart import facade
+    from beo_adapter import admin
+    s, _ = stream()
+    started = []
+    monkeypatch.setattr(admin, "start_update", lambda v, f: started.append((v, f)))
+    monkeypatch.setattr(facade, "_active", dict(facade._active, state="started"))
+    r = Request("/web/update/install")
+    r.command, r.body = "POST", json.dumps({"version": "v0.3.0"}).encode()
+    s.serve(r, "/web/update/install")
+    assert r.status == 409 and started == []
+    r = Request("/web/update/install")
+    r.command, r.body = "POST", json.dumps({"version": "v0.3.0", "force": True}).encode()
+    s.serve(r, "/web/update/install")
+    assert r.status == 200 and started == [("v0.3.0", True)]

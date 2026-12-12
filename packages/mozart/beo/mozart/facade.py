@@ -47,18 +47,6 @@ SERVICE_TYPE = "_bangolufsen._tcp.local."
 # here (docs/app-protocol.md §1).
 PING_PORT = 8080
 
-# Publicly trusted HTTPS, as the app requires; it refuses self-signed hosts.
-# None of it shows for this source: the app draws its own disc graphic
-# (docs/app-protocol.md §7).
-ART_URLS = {
-    1: "https://coverartarchive.org/release-group/8e8a594f-2175-38c7-a871-abb68ec363e7/front-500",
-    2: "https://coverartarchive.org/release-group/f5093c06-23e3-404f-aeaa-40f72885ee3a/front-500",
-    3: "https://coverartarchive.org/release-group/c63baaaa-10c0-4b86-ad7e-1f39d7e2eccc/front-500",
-    4: "https://coverartarchive.org/release-group/416bb5e5-c7d1-3977-8fd7-7c9daf6c2be6/front-500",
-    5: "https://coverartarchive.org/release-group/dcff25f1-702d-3b5e-b0da-d48172e6e62a/front-500",
-    6: "https://coverartarchive.org/release-group/49081a6f-8f76-3159-aba2-8527126d9384/front-500",
-}
-
 # State changes to the app (docs/app-protocol.md §8).
 WS_PORT = 9339
 
@@ -152,6 +140,46 @@ def peers():
         return []
 
 
+# The other products in the configuration the network shares, as the
+# application reads it: fn() -> [dict], each in /BeoZone/System/Products form.
+def _no_system_products():
+    return []
+
+
+_system_products_provider = _no_system_products
+
+
+def set_system_products_provider(fn):
+    """Give the facade the network's configuration to answer for. A product
+    answers for every product in it, and one that lists only itself is
+    reported as missing the others."""
+    global _system_products_provider
+    _system_products_provider = fn or _no_system_products
+
+
+def system_products():
+    """Ourselves first, as we are, then every other product in the
+    configuration, online if it has been heard from."""
+    own_jid = f"{TYPE_NUMBER}.{ITEM_NUMBER}.{SERIAL}@products.bang-olufsen.com"
+    own = {
+        "jid": own_jid,
+        "friendlyName": FRIENDLY,
+        "online": True,
+        "source": [beozone_source()[1]],
+        "integrate": False,
+        "borrowSource": False,
+        "irReroute": "none",
+    }
+    try:
+        others = list(_system_products_provider() or [])
+    except Exception:                                   # noqa: BLE001
+        log.exception("the configuration failed; answering for ourselves only")
+        others = []
+    heard = {p.get("jid") for p in peers()}
+    return [own] + [dict(p, online=p.get("jid") in heard)
+                    for p in others if p.get("jid") != own_jid]
+
+
 def peer_by_jid(jid):
     for p in peers():
         if p.get("jid") == jid:
@@ -192,10 +220,72 @@ class MlBackend:
     def volume_is(self, level):
         """The machine stands at this level now; nothing is to be sent."""
 
+    def show_on_display(self, lines):
+        """Lines for the machine's display while it plays its discs; none
+        and it shows its own."""
+
+    def display_style(self, first_line_only, scroll_step_s):
+        """Only the first line on the display, the disc and track or the
+        station; and a wider line moved a character every step, or with no
+        step left standing cut to the display."""
+
 
 def set_ml_backend(backend):
     global _ml
     _ml = backend
+    _apply_display()
+
+
+# What the machine's display is sent, chosen on the product's page: "full",
+# where it plays then the artist and title, or "place", where it plays alone;
+# and how a line wider than the display moves, by seconds a character.
+DISPLAY_FILE = os.environ.get("BEO_DISPLAY_FILE", "/etc/beo/display")
+DISPLAY_TEXTS = ("full", "place")
+DISPLAY_SCROLLS = {"off": None, "slow": 0.4, "normal": 0.2, "fast": 0.1}
+DISPLAY_DEFAULT = {"text": "full", "scroll": "normal"}
+
+
+def display():
+    """The display's choices, and whether there is a display to send to."""
+    chosen = dict(DISPLAY_DEFAULT)
+    try:
+        with open(DISPLAY_FILE, encoding="utf-8") as f:
+            kept = json.load(f)
+        if kept.get("text") in DISPLAY_TEXTS:
+            chosen["text"] = kept["text"]
+        if kept.get("scroll") in DISPLAY_SCROLLS:
+            chosen["scroll"] = kept["scroll"]
+    except (OSError, ValueError, AttributeError):
+        pass
+    return dict(chosen, available=_ml is not None)
+
+
+def set_display(text=None, scroll=None):
+    """Change what the display is sent, now, and keep the choice."""
+    if text is not None and text not in DISPLAY_TEXTS:
+        raise ValueError("text")
+    if scroll is not None and scroll not in DISPLAY_SCROLLS:
+        raise ValueError("scroll")
+    chosen = display()
+    chosen = {"text": text or chosen["text"], "scroll": scroll or chosen["scroll"]}
+    try:
+        with open(DISPLAY_FILE, "w", encoding="utf-8") as f:
+            json.dump(chosen, f)
+    except OSError as e:
+        log.warning("     -> the display's choice is not kept across a restart (%s)", e)
+    _apply_display(chosen)
+    log.info("     -> display: %s, scrolling %s", chosen["text"], chosen["scroll"])
+    return dict(chosen, available=_ml is not None)
+
+
+def _apply_display(chosen=None):
+    if _ml is None:
+        return
+    chosen = chosen or display()
+    try:
+        _ml.display_style(chosen["text"] == "place", DISPLAY_SCROLLS[chosen["scroll"]])
+    except Exception:       # noqa: BLE001
+        log.exception("the display's choice could not be applied")
 
 
 def ml_send(*keys, gap=0.35):
@@ -379,6 +469,48 @@ def set_play_on(jids):
     return wanted
 
 
+# Whether what the machine plays is named from its sound. The owner switches
+# it on the product's page; that choice outlives a restart and goes before
+# BEO_RECOGNITION, which only says what a new product starts with.
+RECOGNITION_FILE = os.environ.get("BEO_RECOGNITION_FILE", "/etc/beo/recognition")
+
+
+def _said_on(text):
+    return str(text).strip().lower() in ("1", "on", "yes", "true")
+
+
+def recognition_wanted():
+    """Whether recognition is to run: the page's choice, else the configuration's."""
+    try:
+        with open(RECOGNITION_FILE, encoding="utf-8") as f:
+            return _said_on(f.read())
+    except OSError:
+        return _said_on(os.environ.get("BEO_RECOGNITION", "off"))
+
+
+def recognition():
+    """What the page shows: whether it is wanted, whether it runs, whether it
+    hears the machine now, and whether it can run here at all."""
+    status = {"running": False, "listening": False, "available": False}
+    if _beolink_out is not None and hasattr(_beolink_out, "recognition_status"):
+        status.update(_beolink_out.recognition_status())
+    return dict(status, enabled=recognition_wanted())
+
+
+def set_recognition(on):
+    """Switch recognition on or off now, and keep the choice."""
+    on = bool(on)
+    try:
+        with open(RECOGNITION_FILE, "w", encoding="utf-8") as f:
+            f.write("on\n" if on else "off\n")
+    except OSError as e:
+        log.warning("     -> recognition is not kept %s across a restart (%s)", "on" if on else "off", e)
+    if _beolink_out is not None and hasattr(_beolink_out, "set_recognition"):
+        _beolink_out.set_recognition(on)
+    log.info("     -> recognition %s", "on" if on else "off")
+    return recognition()
+
+
 def _bring_in_on_switch_on():
     """The product has come on: the products chosen to play along are brought
     in the way the app's expand brings one in, each in a thread of its own.
@@ -550,6 +682,7 @@ def apply_ml_state(cd=None, track=None, state=None):
     if changed:
         log.info("     -> ML: CD %d, track %d, %s", cd, track, state)
         announce_track()
+        _show_recognized()
     if state in ("started", "paused"):
         set_power("on")
     if changed:
@@ -677,7 +810,7 @@ def choose_disc(wanted, uri=None):
         _active["track"] = 1
         _active["progress"] = 0
         log.info("     -> now playing CD %d, track 1 of %d", _active["cd"],
-                 track_count(_active["cd"]))
+                 TRACKS_PER_DISC)
     notifier.send("WebSocketEventSourceChange",
                   mozart_source(uri or active_content_uri(), f"CD {_active['cd']}", "classicsAdapter"))
     announce_track()
@@ -692,7 +825,7 @@ def playback_command(command):
     state (docs/app-protocol.md §5).
     """
     cd = _active["cd"]
-    n = track_count(cd)
+    n = TRACKS_PER_DISC
 
     if command in ("play", "pause", "stop"):
         _active["state"] = {"play": "started", "pause": "paused",
@@ -768,51 +901,76 @@ def serve(prefix, handler):
 # interface carries our LAN address.
 OUR_TRANSPORT = "wired"
 
-# Demo disc contents: (album, artist, [track titles]). A real Beosound 9000
-# supplies none of this; --faithful emulates that (docs/app-protocol.md §6).
-DISCS = {
-    1: ("Kind of Blue", "Miles Davis",
-        ["So What", "Freddie Freeloader", "Blue in Green",
-         "All Blues", "Flamenco Sketches"]),
-    2: ("The Dark Side of the Moon", "Pink Floyd",
-        ["Speak to Me", "Breathe", "On the Run", "Time",
-         "The Great Gig in the Sky", "Money", "Us and Them",
-         "Any Colour You Like", "Brain Damage", "Eclipse"]),
-    3: ("Blue Train", "John Coltrane",
-        ["Blue Train", "Moment's Notice", "Locomotion",
-         "I'm Old Fashioned", "Lazy Bird"]),
-    4: ("Rumours", "Fleetwood Mac",
-        ["Second Hand News", "Dreams", "Never Going Back Again",
-         "Don't Stop", "Go Your Own Way", "Songbird", "The Chain",
-         "You Make Loving Fun", "I Don't Want to Know",
-         "Oh Daddy", "Gold Dust Woman"]),
-    # Roman numerals on purpose: digits in a title are read as the disc number.
-    5: ("Goldberg Variations", "Glenn Gould",
-        ["Aria"] + [f"Variatio {r}" for r in
-                    ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X",
-                     "XI", "XII", "XIII", "XIV", "XV", "XVI", "XVII", "XVIII",
-                     "XIX", "XX", "XXI", "XXII", "XXIII", "XXIV", "XXV", "XXVI",
-                     "XXVII", "XXVIII", "XXIX", "XXX"]]),
-    6: ("Café Bleu", "The Style Council",
-        ["Mick's Blessings", "The Whole Point of No Return",
-         "Me Ship Came In!", "Blue Café", "The Paris Match",
-         "My Ever Changing Moods", "Dropping Bombs on the Whitehouse",
-         "A Gospel", "Strength of Your Nature", "You're the Best Thing",
-         "Here's One That Got Away", "Headstart for Happiness",
-         "Council Meetin'"]),
-}
+# What recognition has named, by (disc, track): title and artist, and album
+# and cover once the release is known. Nothing here is guessed.
+_recognized = {}
 
 
-def disc_info(cd):
-    """(album, artist, tracks) for a disc — or bare numbers in faithful mode,
-    where a track has no name to show, only its place on the disc."""
-    if not DISCS:
-        return f"CD {cd}", "", [""] * 12
-    return DISCS.get(cd, (f"CD {cd}", "", [""] * 12))
+def set_recognized(cd, track, shown):
+    """A track has been named, or named better. The app and the machine's
+    display hear of it at once when it is the track that plays."""
+    _recognized[(int(cd), int(track))] = dict(shown)
+    if (cd, track) == (_active["cd"], _active["track"]) and _active["source"] is None:
+        notifier.send("WebSocketEventPlaybackMetadata", now_metadata())
+        _show_recognized()
 
 
-def track_count(cd):
-    return len(disc_info(cd)[2])
+def forget_recognized(cd=None):
+    """What was named for one disc, or for all, no longer holds."""
+    for key in [k for k in _recognized if cd is None or k[0] == cd]:
+        del _recognized[key]
+    if cd is None or cd == _active["cd"]:
+        notifier.send("WebSocketEventPlaybackMetadata", now_metadata())
+        _show_recognized()
+
+
+# Whether the machine's display shows text of ours on its discs. It keeps the
+# last text it was sent, through track changes, until something else is sent.
+_display_ours = False
+
+
+def _place_line(cd, track):
+    """Disc and track in the display's twelve characters."""
+    line = "CD %d TRACK %d" % (cd, track)
+    return line if len(line) <= 12 else line.replace("CD ", "CD", 1)
+
+
+def _show_recognized():
+    """The machine's display goes through where the track is, its artist and
+    its title, as it goes through a network source's name, artist and title.
+    Text sent to it stays through track changes, so its own disc and track
+    are not shown again: the first line takes their place. A track nothing
+    is known of gets that line alone, once text has been sent; left alone,
+    the display would go on showing the track before."""
+    global _display_ours
+    if _ml is None:
+        return
+    lines = []
+    if _active["source"] is None:
+        heard = recognized(_active["cd"], _active["track"])
+        place = _place_line(_active["cd"], _active["track"])
+        if heard:
+            lines = [place] + [x for x in (heard.get("artist"), heard.get("title")) if x]
+        elif _display_ours:
+            lines = [place]
+    _display_ours = bool(lines)
+    try:
+        _ml.show_on_display(lines)
+    except Exception:       # noqa: BLE001
+        log.exception("the display could not be told what plays")
+
+
+def recognized(cd, track):
+    return _recognized.get((cd, track))
+
+
+def _without_digits(text):
+    return " ".join("".join(c for c in text if not c.isdigit()).split()).strip(" -·")
+
+
+# The machine says neither what a disc holds nor how many tracks; a disc is
+# its number and a track its place on it, until recognition names them.
+TRACKS_PER_DISC = 12
 
 
 def cd_metadata(cd, track):
@@ -821,29 +979,37 @@ def cd_metadata(cd, track):
     `id` must be unique per track, not per disc, and the only digits in
     `title` must be the disc number (docs/app-protocol.md §6).
     """
-    album, artist, tracks = disc_info(cd)
-    track_title = tracks[track - 1] if 1 <= track <= len(tracks) else ""
+    album, artist, track_title, art = f"CD {cd}", "", "", []
+    source = "classicsAdapter"
+    heard = recognized(cd, track)
+    if heard:
+        track_title = " – ".join(x for x in (heard.get("artist"), heard.get("title")) if x)
+        artist, album = heard.get("artist") or artist, heard.get("album") or album
+        if heard.get("cover"):
+            # The app draws its own disc for a source named classicsAdapter
+            # and shows the cover for any other (docs/app-protocol.md §7).
+            art, source = [heard["cover"]] * 2, "cd"
 
     # The app reads every digit in the title as the disc number; a digit in the
     # track name crashes the player.
-    safe = "".join(c for c in track_title if not c.isdigit()).strip(" -·")
+    safe = _without_digits(track_title)
     title = f"CD {cd} · {safe}" if safe else f"CD {cd}"
     uid = cd * 100 + track                      # unique across discs
     return {
         "albumName": album, "artistName": artist, "title": title,
-        "track": track, "trackCount": len(tracks),
+        "track": track, "trackCount": TRACKS_PER_DISC,
         "totalDuration": TRACK_SECONDS, "totalDurationSeconds": TRACK_SECONDS,
         # The first entry is the one the app shows.
         "art": ([{"key": "512x512", "size": "large", "type": "image",
-                  "hasLocalImage": False, "url": art_url(cd)},
+                  "hasLocalImage": False, "url": art[0]},
                  {"key": "256x256", "size": "medium", "type": "image",
-                  "hasLocalImage": False, "url": art_url(cd)}] if DISCS else []),
+                  "hasLocalImage": False, "url": art[1]}] if art else []),
         "bitdepth": 16, "bitrate": 1411, "samplerate": 44100,
         "containerName": "", "encoding": "pcm", "genre": "", "id": uid,
         "inputChannels": "2", "outputChannels": "2", "isExplicit": False,
         "organization": "", "queueId": "00000000-0000-0000-0000-000000000000",
         "remoteLeader": {"audioTransport": "", "friendlyName": "", "jid": ""},
-        "remoteSource": "", "source": "classicsAdapter",
+        "remoteSource": "", "source": source,
         "sourceInternalId": f"cd{cd}-{track}",
         "tags": [], "uri": f"{CLASSICS_PREFIX}{cd}",
     }
@@ -883,7 +1049,7 @@ def progress_ticker():
         _active["progress"] += 1
         if _active["progress"] >= TRACK_SECONDS:
             # End of track: roll onto the next one, wrapping within the disc.
-            n = track_count(_active["cd"])
+            n = TRACKS_PER_DISC
             _active["track"] = _active["track"] % n + 1
             _active["progress"] = 0
             log.info("     -> track ended, continuing with track %d/%d",
@@ -894,14 +1060,6 @@ def progress_ticker():
                       {"id": str(_active["track"]),
                        "progress": _active["progress"],
                        "totalDuration": TRACK_SECONDS})
-
-
-def art_url(cd):
-    """Cover art URL for a disc from the Cover Art Archive, or None.
-
-    The app only loads art from a publicly trusted host (docs/app-protocol.md §7).
-    """
-    return ART_URLS.get(cd)
 
 
 def active_content_uri():
@@ -1345,16 +1503,7 @@ GET_ROUTES = {
         "playQueue": {"playQueueItem": [],
                       "_capabilities": {"editable": []}}},
 
-    "/BeoZone/System/Products": lambda: {"products": [{
-        "jid": f"{TYPE_NUMBER}.{ITEM_NUMBER}.{SERIAL}"
-               "@products.bang-olufsen.com",
-        "friendlyName": FRIENDLY,
-        "online": True,
-        "source": [beozone_source()[1]],
-        "integrate": False,
-        "borrowSource": False,
-        "irReroute": "none",
-    }]},
+    "/BeoZone/System/Products": lambda: {"products": system_products()},
 
     # Hardware a speaker lacks answers 404, as a real product does.
     "/api/v1/sound/listening-modes/active": lambda: NOT_FOUND,
@@ -1892,10 +2041,6 @@ def run(argv=None, ml_backend=None, beolink_out_factory=None, profile=None):
     ap.add_argument("--name", default=None,
                     help="what the product is called in the app and on the network. "
                          "Left out, it is the profile's own name")
-    ap.add_argument("--faithful", action="store_true",
-                    help="report only what a real Beosound 9000 can: a disc name "
-                         "and a track number. No titles, artists or cover art — "
-                         "it has no CD-Text, only names typed in on a Beo4")
     ap.add_argument("--typenumber", default=TYPE_NUMBER,
                     help="mDNS TXT 'tn' — must be a type compiled into the app. "
                          "4600/116 (the real Classics Adapter) are NOT and get "
@@ -1939,9 +2084,6 @@ def run(argv=None, ml_backend=None, beolink_out_factory=None, profile=None):
     host = re.sub(r"[^A-Za-z0-9]+", "-", a.name or "").strip("-") or PROFILE.host_prefix
     HOSTNAME = host + "-" + SERIAL + ".local."
     ip = a.ip or get_lan_ip()
-    global DISCS
-    if a.faithful:
-        DISCS = None
     global OUR_TRANSPORT
     try:
         with open("/proc/net/route") as f:

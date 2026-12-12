@@ -109,9 +109,12 @@ class MlBridge(facade.MlBackend):
 
     # ---- keep the machine distributing while anyone listens ----------------
     def _listeners_present(self) -> bool:
+        """Anybody the sound on the bus is for: a listener, or the recognizer
+        while it listens to the machine by itself."""
         out = getattr(facade, "_beolink_out", None)
         try:
-            return bool(out is not None and out.listeners())
+            return bool(out is not None and (out.listeners() or
+                                             getattr(getattr(out, "recognizer", None), "listening", False)))
         except Exception:      # noqa: BLE001
             return False
 
@@ -268,6 +271,16 @@ class MlBridge(facade.MlBackend):
             if self._stop.wait(2.0):
                 break
         return False
+
+    def show_on_display(self, lines: list) -> None:
+        """What plays from the machine's own discs, for its display, as a
+        network source's title is shown; no lines and it shows its own."""
+        if self.source_center is not None:
+            self.source_center.show_own(self.profile.main.code, lines)
+
+    def display_style(self, first_line_only: bool, scroll_step_s) -> None:
+        if self.source_center is not None:
+            self.source_center.display_style(first_line_only, scroll_step_s)
 
     def network_source_playing(self, lines: list) -> None:
         """What the network source plays now, for the machine's display."""

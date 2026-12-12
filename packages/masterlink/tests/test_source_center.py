@@ -88,6 +88,45 @@ def test_lines_take_turns_and_a_wide_one_scrolls(fake_bus):
     sc.close()
 
 
+def texts_for(tr, code):
+    head = "83c2012c00%02x000611000302" % code
+    return [bytes.fromhex(t.hex)[15:27].decode() for t in tr.sent if t.hex.startswith(head)]
+
+
+def test_the_machines_own_source_is_shown_as_ours_is(fake_bus):
+    bus, tr = fake_bus
+    sc = SourceCenter(bus, gap_s=0.0, clock_interval_s=0, page_s=0.01, scroll_step_s=0.0, scroll_hold_s=0.01)
+    sc.start()
+    sc.show_own(0x8D, ["Artist", "Song"])
+    assert wait_until(lambda: len(texts_for(tr, 0x8D)) >= 3)
+    assert texts_for(tr, 0x8D)[:3] == ["Artist      ", "Song        ", "Artist      "]
+    # a network source that plays comes first
+    sc.active = N_MUSIC
+    sc.show(N_MUSIC, ["Radio"])
+    assert wait_until(lambda: shown_texts(tr) and shown_texts(tr)[-1] == "Radio       ")
+    sc.active = None
+    sc.show_own(0x8D, [])
+    n = len(tr.sent)
+    assert not wait_until(lambda: len(tr.sent) > n, timeout=0.2)     # nothing: it shows its own
+    sc.close()
+
+
+def test_the_display_can_be_held_to_where_it_plays_and_kept_still(fake_bus):
+    bus, tr = fake_bus
+    sc = SourceCenter(bus, gap_s=0.0, clock_interval_s=0, page_s=0.01, scroll_step_s=0.0, scroll_hold_s=0.01)
+    sc.start()
+    sc.display_style(True, None)
+    sc.show_own(0x8D, ["CD 6 TRACK 1", "Nagano All Stars", "Push It"])
+    assert wait_until(lambda: texts_for(tr, 0x8D))
+    assert not wait_until(lambda: len(texts_for(tr, 0x8D)) > 1, timeout=0.2), "one line that fits stands"
+    assert texts_for(tr, 0x8D) == ["CD 6 TRACK 1"]
+    sc.display_style(False, None)
+    assert wait_until(lambda: len(texts_for(tr, 0x8D)) >= 4)
+    assert texts_for(tr, 0x8D)[1:4] == ["CD 6 TRACK 1", "Nagano All S", "Push It     "], \
+        "with no scrolling a wide line is cut to the display"
+    sc.close()
+
+
 def test_standby_and_release_callbacks(fake_bus):
     bus, tr = fake_bus
     sc = SourceCenter(bus, clock_interval_s=0)

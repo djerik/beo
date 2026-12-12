@@ -8,7 +8,15 @@ product part of the network.
 
 A product enrols by sending its own entry to the leader in an ``Insert``. The
 leader stamps the revision, stores it and passes it on to every subscriber;
-an Insert sent to a product that is not the leader changes nothing.
+an Insert sent to a product that is not the leader changes nothing. An entry
+the document lists under ``<deleted>`` is brought back only by an Insert whose
+every value carries a revision above any in the document; without one the
+leader answers ``accepted`` and leaves the document as it was. A product that
+is away when the document is rebuilt is deleted from it.
+
+Every product also answers for the whole document on its BeoZone surface, one
+product per entry; a product that lists only itself is reported as missing
+the others. ``Mirror`` keeps a copy fresh for that.
 
 The document is a tree of ``<item name=...>`` with ``<data>`` at the leaves.
 A list repeats its name: ``Scheme#1``, ``Scheme#1_1``, ``Scheme#1_2``. An
@@ -17,11 +25,13 @@ item's name are written ``%2E``.
 """
 from __future__ import annotations
 
+import html
 import logging
 import re
 import socket
+import threading
 import time
-from typing import Callable, Iterable, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 from xml.sax.saxutils import escape
 
 from beo.product.identity import ProductIdentity
@@ -117,10 +127,19 @@ def device_entry(ident: ProductIdentity, sources: Iterable[SourceDescriptor], *,
         item("Integrate#1", item("Role#1", data="none"), item("Jid#1", empty())))
 
 
-def insert_request(entry_xml: str) -> str:
-    """The iq body that enrols an entry. No revision: the leader stamps it."""
+def insert_request(entry_xml: str, revision: Optional[int] = None) -> str:
+    """The iq body that enrols an entry. Without a revision the leader stamps
+    one; with one, every value carries it, as the leader passes an Insert on."""
+    if revision is not None:
+        entry_xml = entry_xml.replace(
+            "</data>", '</data><item name="_revision"><data>%d</data></item>' % revision)
     return ("<Insert xmlns='%s'><config>%s</config><version>1</version></Insert>"
             % (NS, item("Devices#1", entry_xml)))
+
+
+def highest_revision(document: str) -> int:
+    """The highest revision anywhere in the document, deletions included."""
+    return max((int(r) for r in re.findall(r'_revision"><data>(\d+)</data>', document)), default=0)
 
 
 def subscribe_request() -> str:
@@ -167,6 +186,100 @@ def entry_differs(document: str, jid: str, entry_xml: str) -> bool:
     write now: a source renamed, a jid in another form. The leader stamps
     revisions into what it stores; those do not count."""
     return leaves(own_entry(document, jid)) != leaves(entry_xml)
+
+
+def deleted_revision(document: str, jid: str) -> Optional[int]:
+    """The revision at which the document deleted this jid's entry, or None."""
+    deleted = document.partition("<deleted>")[2]
+    m = re.search(r'<item name="%s"><data>(\d+)</data>' % re.escape(key(jid)), deleted)
+    return int(m.group(1)) if m else None
+
+
+def entries(document: str) -> Dict[str, Dict[str, str]]:
+    """Every entry under Devices#1, by jid: its values under their paths
+    inside the entry, with names and values as they read, not as written."""
+    devices = document.split("<deleted>", 1)[0]
+    start = devices.find('<item name="Devices#1">')
+    if start < 0:
+        return {}
+    out: Dict[str, Dict[str, str]] = {}
+    for path, value in leaves(devices[start:]).items():
+        parts = path.split("/")
+        if len(parts) < 3 or parts[0] != "Devices#1":
+            continue
+        jid = parts[1].replace("%2E", ".")
+        inner = "/".join(p.replace("%2E", ".") for p in parts[2:])
+        out.setdefault(jid, {})[inner] = html.unescape(value).replace("%2E", ".")
+    return out
+
+
+def _listed(values: Dict[str, str], name: str) -> List[str]:
+    """A list's values in order: name, name_1, name_2 ..."""
+    found = []
+    for path, value in values.items():
+        m = re.fullmatch(r"%s(?:_(\d+))?" % re.escape(name), path)
+        if m:
+            found.append((int(m.group(1) or 0), value))
+    return [v for _, v in sorted(found)]
+
+
+def _schemes_of(values: Dict[str, str], name: str) -> List[str]:
+    return _listed(values, name + "/Schemes#1/Scheme#1")
+
+
+EDITABLE = ["integrate", "borrowSource", "borrowPriority", "irReroute"]
+IR_REROUTE = ["none", "light", "control", "lightAndControl"]
+
+
+def beozone_source(values: Dict[str, str], jid: str) -> dict:
+    """One source of an entry, in the form /BeoZone/System/Products gives it."""
+    codes = {}
+    for path, value in values.items():
+        m = re.fullmatch(r"RecommendedIrMappings#1/(IrCode#1(?:_\d+)?)/(Format|Unit|Command)#1", path)
+        if m:
+            codes.setdefault(m.group(1), {})[m.group(2).lower()] = int(value)
+    order = sorted(codes, key=lambda n: int(n.partition("_")[2] or 0))
+    source_type = {"type": values.get("SourceType#1/Type#1", "")}
+    if "SourceType#1/Connector#1" in values:
+        source_type["connector"] = int(values["SourceType#1/Connector#1"])
+    return {
+        "id": "%s:%s" % (values.get("UniqueSourceId#1/Source#1", ""), jid),
+        "friendlyName": values.get("Name#1", ""),
+        "sourceType": source_type,
+        "category": values.get("Category#1", ""),
+        "inUse": values.get("InUse#1") == "true",
+        "profile": values.get("Profile#1", ""),
+        "linkable": values.get("Linkable#1") == "true",
+        "recommendedIrMapping": [{"format": codes[n].get("format", 0),
+                                  "unit": codes[n].get("unit", 0),
+                                  "command": codes[n].get("command", 0)} for n in order],
+        "contentProtection": {"schemeList": _schemes_of(values, "ContentProtection#1")},
+        "embeddedBinary": {"schemeList": _schemes_of(values, "EmbeddedBinary#1")},
+    }
+
+
+def beozone_product(jid: str, values: Dict[str, str], *, online: bool = True) -> dict:
+    """One entry as a product in /BeoZone/System/Products: its sources in the
+    order the entry numbers them. Linking, integration and IR rerouting are
+    settings of the product answering, and this product has none of them."""
+    slots: Dict[str, Dict[str, str]] = {}
+    for path, value in values.items():
+        if path.startswith("Sources#1/"):
+            slot, _, rest = path[len("Sources#1/"):].partition("/")
+            slots.setdefault(slot, {})[rest] = value
+    ordered = sorted(slots.values(), key=lambda v: int(v.get("Index#1") or 0))
+    href = "./" + jid.replace("@", "%40")
+    return {
+        "jid": jid,
+        "friendlyName": values.get("Name#1", ""),
+        "online": online,
+        "source": [beozone_source(v, jid) for v in ordered],
+        "integrate": False,
+        "borrowSource": False,
+        "irReroute": "none",
+        "_capabilities": {"editable": list(EDITABLE), "value": {"irReroute": list(IR_REROUTE)}},
+        "_links": {"/relation/delete": {"href": href}, "/relation/modify": {"href": href}},
+    }
 
 
 def find_leader(seconds: float = 8.0) -> Optional[Tuple[str, str]]:
@@ -217,7 +330,7 @@ def ask(ident: ProductIdentity, ip: str, jid: str, body: str, *, timeout: float 
         session.close()
 
 
-PRESENT, ENROLLED, REWRITTEN = "present", "enrolled", "rewritten"
+PRESENT, ENROLLED, REWRITTEN, RESTORED = "present", "enrolled", "rewritten", "restored"
 NO_LEADER, NO_ANSWER, REFUSED = "no leader", "no answer", "refused"
 
 
@@ -244,21 +357,121 @@ def ensure_enrolled(ident: ProductIdentity, entry_xml: str, *,
     present = enrolled(document, jid)
     if present and not entry_differs(document, jid, entry_xml):
         return PRESENT
-    if present:
+    gone = None if present else deleted_revision(document, jid)
+    revision = None
+    if gone is not None:
+        revision = max(highest_revision(document), gone) + 1
+        log.warning("%s was deleted from the configuration held by %s at revision %d; sending its "
+                    "entry at revision %d", jid, leader_jid, gone, revision)
+    elif present:
         log.warning("%s is in the configuration held by %s but not as written now; sending its "
                     "entry again", jid, leader_jid)
     else:
         log.warning("%s is not in the configuration held by %s; sending its entry", jid, leader_jid)
-    reply = ask(ident, ip, leader_jid, insert_request(entry_xml), session_factory=session_factory)
+    reply = ask(ident, ip, leader_jid, insert_request(entry_xml, revision),
+                session_factory=session_factory)
     if reply is None:
         return NO_ANSWER
     if "<accepted>1</accepted>" not in reply:
         log.error("the leader did not accept the entry: %s", reply[:400])
         return REFUSED
+    if gone is not None:
+        return RESTORED
     return REWRITTEN if present else ENROLLED
 
 
-__all__ = ["NS", "SERVICE", "device_entry", "source_entry", "insert_request",
+class Mirror:
+    """A copy of the document, read from the leader and read again when the
+    leader says it changed, and every so often besides: the leader changes,
+    and a notification sent while we were away is not sent again."""
+
+    REFRESH_S = 300.0
+    RETRY_S = 60.0
+    SETTLE_S = 5.0
+
+    def __init__(self, ident: ProductIdentity, *,
+                 leader: Callable[[], Optional[Tuple[str, str]]] = find_leader,
+                 session_factory: Callable[..., Session] = Session,
+                 on_own_missing: Optional[Callable[[], None]] = None):
+        self.ident = ident
+        self._leader, self._session_factory = leader, session_factory
+        # Told once each time our entry goes from the document.
+        self.on_own_missing = on_own_missing
+        self.document = ""
+        self.held_by = ""
+        self._own_state = None
+        self._changed = threading.Event()
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    def start(self) -> "Mirror":
+        self._thread = threading.Thread(target=self._run, name="configuration-mirror", daemon=True)
+        self._thread.start()
+        return self
+
+    def close(self) -> None:
+        self._stop.set()
+        self._changed.set()
+
+    def changed(self) -> None:
+        """The leader says the document changed."""
+        self._changed.set()
+
+    def entries(self) -> Dict[str, Dict[str, str]]:
+        return entries(self.document)
+
+    def refresh(self) -> bool:
+        who = self._leader()
+        if who is None:
+            log.info("configuration: no product holds it now")
+            return False
+        ip, leader_jid = who
+        reply = ask(self.ident, ip, leader_jid, subscribe_request(), timeout=40,
+                    session_factory=self._session_factory)
+        if not reply or "<Subscribe>" not in reply:
+            log.info("configuration: no answer from %s", leader_jid)
+            return False
+        self.document, self.held_by = reply, leader_jid
+        self._report_own()
+        return True
+
+    def _report_own(self) -> None:
+        """Say so once when our own entry comes or goes: without it no source
+        offers us, and no other product shows our sources."""
+        jid = self.ident.full_jid()
+        gone = deleted_revision(self.document, jid)
+        state = ("present" if enrolled(self.document, jid)
+                 else "deleted" if gone is not None else "absent")
+        if state == self._own_state:
+            return
+        self._own_state = state
+        if state != "present" and self.on_own_missing is not None:
+            self.on_own_missing()
+        count = len(entries(self.document))
+        if state == "present":
+            log.info("configuration held by %s: %d products, ours among them", self.held_by, count)
+        elif state == "deleted":
+            log.warning("configuration held by %s: %d products; ours was deleted at revision %d",
+                        self.held_by, count, gone)
+        else:
+            log.warning("configuration held by %s: %d products, ours not among them",
+                        self.held_by, count)
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            self._changed.clear()
+            try:
+                ok = self.refresh()
+            except Exception as e:                      # noqa: BLE001
+                log.warning("configuration: reading it failed: %s", e)
+                ok = False
+            self._changed.wait(self.REFRESH_S if ok else self.RETRY_S)
+            # A change comes as several notifications; one read covers them.
+            self._stop.wait(self.SETTLE_S)
+
+
+__all__ = ["NS", "SERVICE", "Mirror", "entries", "deleted_revision", "beozone_product",
+           "beozone_source", "device_entry", "source_entry", "insert_request",
            "subscribe_request", "enrolled", "own_entry", "leaves", "entry_differs", "item", "key",
-           "find_leader", "ask", "ensure_enrolled", "PRESENT", "ENROLLED", "REWRITTEN",
+           "find_leader", "ask", "ensure_enrolled", "PRESENT", "ENROLLED", "REWRITTEN", "RESTORED", "highest_revision",
            "NO_LEADER", "NO_ANSWER", "REFUSED"]

@@ -120,6 +120,11 @@ class BeolinkOut:
         # ends up playing is known seconds later, in the expand thread. The
         # facade sets this so the app is told "joined" when it is true.
         self.on_expand_result = None
+        # Name what the machine plays from its sound (beo_adapter.recognition),
+        # with listeners or without. Off unless asked for: snippets of the
+        # sound are sent to Shazam. The page switches it while we run.
+        self._recognition_lock = threading.Lock()
+        self.recognizer = self._recognizer() if facade.recognition_wanted() and self.capture else None
 
     def _report(self, listener_jid: str, joined: bool) -> None:
         if self.on_expand_result is None:
@@ -287,6 +292,42 @@ class BeolinkOut:
         for jid in self.listeners():
             self.remove(jid)
 
+    def recognition_status(self) -> dict:
+        from .recognition import ShazamHelper
+        r = self.recognizer
+        return {"running": r is not None, "listening": bool(r is not None and r.listening),
+                "available": self.capture is not None and ShazamHelper().available()}
+
+    def set_recognition(self, on: bool) -> None:
+        """Start or stop naming what the machine plays. Stopped, nothing it
+        named is shown any longer; what it looked up stays on disk."""
+        from beo.mozart import facade
+        with self._recognition_lock:
+            if on and self.recognizer is None and self.capture is not None:
+                self.recognizer = self._recognizer()
+            elif not on and self.recognizer is not None:
+                recognizer, self.recognizer = self.recognizer, None
+                recognizer.close()
+                log.info("recognition: off")
+                facade.forget_recognized()
+
+    def _recognizer(self):
+        from beo.mozart import facade
+        from .recognition import CACHE_PATH, Recognizer, ShazamHelper, Store
+        shazam = ShazamHelper()
+        if not shazam.available():
+            log.warning("recognition: no Shazam environment at %s; the installer makes it when "
+                        "BEO_RECOGNITION is on", shazam.python)
+            return None
+
+        def now():
+            a = facade._active
+            playing = a.get("source") is None and a.get("state") == "started"
+            return a.get("cd"), a.get("track"), playing, facade._power.get("value") == "standby"
+        return Recognizer(self.capture, now, facade.set_recognized, facade.forget_recognized,
+                          shazam=shazam, store=Store(CACHE_PATH),
+                          request_audio=facade.request_ml_audio).start()
+
     def _now_playing(self) -> NowPlaying:
         """Our own words for the now-playing item: the product's name and the
         disc and track the facade shows. No genre, image or station id — the
@@ -294,12 +335,18 @@ class BeolinkOut:
         from beo.mozart import facade
         cd, track = facade._active.get("cd"), facade._active.get("track")
         plain = facade.plain_source(facade._active.get("source"))
+        heard = facade.recognized(cd, track) if plain is None else None
+        image = ""
         if plain is not None:
             text = plain.name
+        elif heard:
+            text = " – ".join(x for x in (heard.get("artist"), heard.get("title")) if x)
+            image = heard.get("cover") or ""
         else:
             text = "CD %s · track %s" % (cd, track) if cd and track else "CD"
         return NowPlaying(name=self.name, genre="", country="", languages="",
-                          image_url="", image_size="", image_mediatype="",
+                          image_url=image, image_size="large" if image else "",
+                          image_mediatype="image/jpeg" if image else "",
                           live_description=text, station_id="")
 
     def progress(self) -> None:

@@ -128,9 +128,13 @@ proximity) is asked of every type. The rest follow the product's capabilities:
 | TV product | `hdmi`, `hdmi/{id}`, longer waits on pending operations, TV source pages |
 
 The facade answers 404 to all of these that it does not model, which the app
-treats as "feature not present" (§4). Changing the type therefore changes the
-picture, the name and the settings pages the app offers; it does not by itself
-break the product. The Classics Adapter check (§3) keys on the item number
+mostly treats as "feature not present" (§4). Changing the type therefore changes
+the picture, the name and the settings pages the app offers. Beoconnect Core
+(`EZ4`) is the exception: its settings page asks for
+`output/beosound-shape/status` and reads the answer without checking it, so a
+404 there leaves the whole settings list unbuilt. A product of that type must
+answer 200 with a valid `state` (`notUsed` when there is no Shape) and a
+`soundProfile` object. The Classics Adapter check (§3) keys on the item number
 alone and runs for any type.
 
 The product type name is not in the Mozart TXT record: only `tn`, `in`, `sn`,
@@ -195,7 +199,8 @@ it is read as an object whose fields are all missing, and the app then uses
 them without checking. That is exactly how an
 early `product/info` stub took the whole app down. When in doubt, 404 is the
 safe answer and an empty 200 the dangerous one. The same goes for an
-unmodelled endpoint.
+unmodelled endpoint. The one known exception is `output/beosound-shape/status`
+on a Beoconnect Core (§3), where a 404 is read as an object that is not there.
 
 ### One success code per endpoint
 
@@ -326,11 +331,10 @@ cannot collide with one it might call later.
   items; when nothing matches, the player crashes. So a title may carry a
   track name, but the only digits in
   it must be the disc number: "CD 5 · Variatio 12" collapses to "512", matches
-  no disc, and crashes the player. The demo discs therefore avoid digits
-  (Roman numerals on the Goldberg Variations), and the facade strips digits
-  from track names as a safety net. A track with no name, which is every
-  track when only what the machine reports is shown, gives the title
-  "CD 5" alone, and the track number travels in `track`.
+  no disc, and crashes the player. The facade strips digits from track
+  names. A track with no name, which is every track recognition has not
+  named, gives the title "CD 5" alone, and the track number travels in
+  `track`.
 - **The first `art[]` entry is the one that shows.** The app takes its `url`
   for any source that is not netRadio or dlna.
 
@@ -345,7 +349,8 @@ metadata carries. The duration was always arriving; nothing was counting.
 Nothing of the above. It does not read CD-Text; it identifies a disc by its
 lead-in TOC and looks up a name the owner typed in on the Beo4, up to 200
 discs, disc names only. On real hardware the app would get the owner's text as
-`albumName` and a track number. The facade's `--faithful` flag emulates that.
+`albumName` and a track number. The facade reports only that, the disc
+number as `albumName`, until recognition names what plays.
 
 The 9000 never says how many tracks a disc has. Guessing the next track on
 skip with a made-up count drifted further from the machine with every press:
@@ -363,12 +368,13 @@ trusted by apps targeting modern Android. The facade therefore runs no HTTPS
 listener and serves no art of its own; `art[]` only ever points at the Cover
 Art Archive.
 
-None of it shows for the Classics Adapter source, and no emulator can change
-that. For a source containing `classicsAdapter` the app discards the `art[]`
-array and draws its own grey disc graphic without making a request, which is
-why no art fetch ever appeared in the log. The facade keeps real, publicly trusted HTTPS
-URLs in `art[]` because the array is part of a faithful metadata object and
-would be used should the source type ever change.
+Whether it shows is decided by the `source` text in the metadata object
+alone, not by the active source. With `classicsAdapter` in that text the app
+discards the `art[]` array and draws its own grey disc graphic without making
+a request. With another text there (`cd`) it loads the first `art[]` entry and
+shows it, while the active source is still the Classics Adapter and the title
+is read as before. The facade names `cd` there only for a track whose cover
+recognition has found, and `classicsAdapter` otherwise.
 
 ## 8. WebSocket notifications
 

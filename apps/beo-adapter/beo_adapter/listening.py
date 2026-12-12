@@ -15,7 +15,8 @@ A source accepts a listener only if it finds it in the configuration its
 network shares. When asked to, the product sees to its own entry there, the
 way a product does: it reads the document and adds itself if it is missing.
 That is a change to something every product on the network holds, so it has
-a setting of its own.
+a setting of its own. Reading the document needs no setting: the product keeps
+a copy, as every product does, and answers for the whole network from it.
 """
 from __future__ import annotations
 
@@ -150,6 +151,8 @@ class BeolinkIn:
         # and that question is the source side's to answer.
         self.source = source
         self.server = Server(ident, self._serve)
+        self.configuration = configuration.Mirror(ident, on_own_missing=self._entry_missing)
+        self._enrolling = threading.Lock()
         # A source offers as listeners only the products it has found on the
         # product-to-product plane, and it finds them by these records. The
         # host is the one the app-facing records already carry, so both sets
@@ -191,7 +194,22 @@ class BeolinkIn:
                     return self.source.accept(s, st)
                 return False
             session.on(borrow)
+
+        def changed(s, st):
+            # The leader tells its subscribers of every change on a session
+            # it opens for that.
+            if st.xml.startswith("<message") and configuration.NS in st.xml:
+                self.configuration.changed()
+                return True
+            return False
+        session.on(changed)
         self.role.serve(session)
+
+    def system_products(self) -> list:
+        """Every product in the network's configuration, in the form the
+        BeoZone surface lists them."""
+        return [configuration.beozone_product(jid, values)
+                for jid, values in self.configuration.entries().items()]
 
     def start(self) -> "BeolinkIn":
         try:
@@ -200,6 +218,8 @@ class BeolinkIn:
         except OSError as e:
             log.error("port %d is not ours to listen on (%s); a source can reach us "
                       "only on a session we open to it", self.server.port, e)
+        if not self.enrol:
+            self.configuration.start()
         if self.advertiser is not None:
             threading.Thread(target=self._advertise, name="listening-mdns", daemon=True).start()
         if self.dial:
@@ -210,6 +230,7 @@ class BeolinkIn:
 
     def close(self) -> None:
         self._stop.set()
+        self.configuration.close()
         if self.advertiser is not None:
             self.advertiser.stop()
         self.server.close()
@@ -222,6 +243,16 @@ class BeolinkIn:
         except Exception as e:      # noqa: BLE001
             log.error("not announced to other products (%s); no source will offer us", e)
 
+    def _entry_missing(self) -> None:
+        """Our entry went from the document while we run: enrol again now,
+        not at the next start. Only when enrolling is ours to do."""
+        if self.enrol and not self._stop.is_set():
+            threading.Thread(target=self._enrol_again, name="listening-enrol", daemon=True).start()
+
+    def _enrol_again(self) -> None:
+        entry = configuration.device_entry(self.ident, self.offered, wireless=self.wireless)
+        self._enrol_until_known(entry)
+
     def _enrol(self) -> None:
         """See that the network's configuration has our entry: what we are
         and the one source we offer. Tried until it is known to be there; the
@@ -230,6 +261,23 @@ class BeolinkIn:
         # beside them, and a product that borrows one shows the two apart.
         entry = configuration.device_entry(self.ident, self.offered,
                                            wireless=self.wireless)
+        try:
+            self._enrol_until_known(entry)
+        finally:
+            # The leader leaves unanswered a second session that asks while
+            # the first is still at it, so the copy is read only afterwards.
+            if not self._stop.is_set():
+                self.configuration.start()
+
+    def _enrol_until_known(self, entry: str) -> None:
+        if not self._enrolling.acquire(blocking=False):
+            return
+        try:
+            self._enrol_loop(entry)
+        finally:
+            self._enrolling.release()
+
+    def _enrol_loop(self, entry: str) -> None:
         while True:
             try:
                 result = configuration.ensure_enrolled(self.ident, entry)
@@ -240,6 +288,10 @@ class BeolinkIn:
                 return
             if result == configuration.ENROLLED:
                 log.warning("added to the network's configuration; sources will now offer us")
+                return
+            if result == configuration.RESTORED:
+                log.warning("the network's configuration had deleted our entry; it was sent "
+                            "again above the deletion, and sources will offer us again")
                 return
             if result == configuration.REWRITTEN:
                 log.warning("our entry in the network's configuration was sent again as written "

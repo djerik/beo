@@ -372,3 +372,19 @@ def test_go_then_digits_from_a_listener_is_a_track_and_a_digit_alone_a_disc(monk
     facade.listener_key(0x04)
     facade.listener_key(0x05)
     assert gone == [12, 7, 45]
+
+
+def test_the_recognizer_listening_by_itself_keeps_the_sound_on_the_bus(monkeypatch):
+    class Recognizer:
+        listening = True
+
+    class Out:
+        recognizer = Recognizer()
+
+        def listeners(self):
+            return []
+    monkeypatch.setattr(facade, "_beolink_out", Out())
+    br = MlBridge(BS9000, transport=Fake(), source_center=False)
+    assert br._listeners_present()
+    Out.recognizer.listening = False
+    assert not br._listeners_present()

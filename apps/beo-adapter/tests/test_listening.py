@@ -2,6 +2,7 @@
 a stream the machine does not take is not played into it, and an output of
 the product's own plays without asking anybody."""
 import threading
+import time
 
 import pytest
 
@@ -317,7 +318,7 @@ def test_a_borrowers_connect_goes_to_the_source_side_and_a_connectrequest_does_n
     b = BeolinkIn(IDENT, Catalog(STANDARD_SOURCES), machine=None, source=side)
     session = BorrowSession()
     b._serve(session)
-    assert len(session.handlers) == 2
+    assert len(session.handlers) == 3
     jid = session.peer_jid
     session.deliver(f"<iq id='1' type='set' from='{jid}'><Connect xmlns='beocore.player.1'>"
                     "<sourceId>CD</sourceId><connectionInfo>FPS://203.0.113.9</connectionInfo></Connect></iq>")
@@ -328,7 +329,21 @@ def test_a_borrowers_connect_goes_to_the_source_side_and_a_connectrequest_does_n
     assert side.asked == ["CD"]
     plain = BeolinkIn(IDENT, Catalog(STANDARD_SOURCES), machine=None)
     plain._serve(session := BorrowSession())
-    assert len(session.handlers) == 1
+    assert len(session.handlers) == 2
+
+
+def test_the_leaders_word_of_a_change_has_the_configuration_read_again():
+    b = BeolinkIn(IDENT, Catalog(STANDARD_SOURCES), machine=None)
+    told = []
+    b.configuration.changed = lambda: told.append(1)
+    b._serve(session := BorrowSession())
+    jid = session.peer_jid
+    answers = session.deliver(f"<message to='x' from='{jid}'><body><_notification "
+                              "xmlns='beocore.configuration.1'><Insert/></_notification></body></message>")
+    assert told == [1] and answers[0] is True
+    session.deliver(f"<message to='x' from='{jid}'><body><_notification "
+                    "xmlns='beocore.notifications.1'><VOLUME/></_notification></body></message>")
+    assert told == [1]
 
 
 def test_the_entry_offers_the_sources_the_product_can_play_to_a_listener():
@@ -337,3 +352,20 @@ def test_the_entry_offers_the_sources_the_product_can_play_to_a_listener():
     assert [s.key for s in b.offered] == ["CD", "RADIO"]
     plain = BeolinkIn(IDENT, Catalog(STANDARD_SOURCES), machine=None)
     assert [s.key for s in plain.offered] == ["linein", "beoradio"]
+
+
+def test_an_entry_gone_while_running_is_enrolled_again_only_when_enrolling_is_ours():
+    sent = []
+    b = BeolinkIn(IDENT, Catalog(STANDARD_SOURCES), machine=None, enrol=True)
+    b._enrol_again = lambda: sent.append(1)
+    b._entry_missing()
+    for _ in range(50):
+        if sent:
+            break
+        time.sleep(0.01)
+    assert sent == [1]
+    quiet = BeolinkIn(IDENT, Catalog(STANDARD_SOURCES), machine=None)
+    quiet._enrol_again = lambda: sent.append(2)
+    quiet._entry_missing()
+    time.sleep(0.05)
+    assert sent == [1]
