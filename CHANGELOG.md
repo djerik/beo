@@ -5,6 +5,59 @@ the application share one version.
 
 ## Unreleased
 
+## 0.3.0 — 2026-12-12
+
+### Added
+
+- **What the machine plays can be named from its sound.** With
+  `BEO_RECOGNITION=on`, short snippets of the machine's sound go to Shazam,
+  and the tracks of a disc are placed on a release through MusicBrainz.
+  Title and artist show in the app, on the speakers that play along and on
+  the machine's own display; the album and its cover show once the tracks
+  heard narrow the disc to one album. What is learnt is kept, so a disc
+  played again is named as soon as a track begins. The installer puts
+  Shazam's library in an environment of its own, `/opt/beo/recognition`.
+- **The product's page has tabs:** Player, Products, Settings, Update and
+  Support, along its foot.
+  - *Settings* changes the product's name and type, whether it offers its
+    music to other products, plays theirs and adds itself to the network,
+    its own speaker output and the log level. The service restarts when the
+    music stops, or at once if asked.
+  - Recognition is switched on and off there, at once.
+  - What the machine's display is sent is chosen there, at once: where it
+    plays and then the artist and title, or where it plays alone; and
+    whether text wider than the display scrolls, slowly, normally or fast,
+    or stands still.
+  - *Update* lists the releases and installs one, on a product installed
+    from a clone of the repository.
+  - *Support* shows the product's state and log, and gives a support file
+    to download, with the settings but without keys or passwords.
+- **Each speaker that plays along has its own volume** on the page.
+
+### Fixed
+
+- **A product deleted from the network's shared configuration comes back.**
+  A product away from the network when the configuration is rebuilt is
+  marked deleted there, and an entry written again in the ordinary way is
+  accepted but ignored. The product now writes its entry with revisions
+  above the deletion's, which restores it.
+- **BeoTool no longer reports inconsistencies for the product.** Every
+  product answers with the whole network's list of products and their
+  sources, and this one answered with itself alone. It now keeps a copy of
+  the shared configuration and answers from that.
+- **Timing is taken from the network's grandmaster alone.** With several
+  products sending PTP announcements, the clock followed whichever spoke
+  last. The grandmaster is now chosen the way PTP chooses it, and timing is
+  taken only from the one chosen.
+- **The deploy script no longer copies a worktree's `.git` file** to the Pi.
+
+### Changed
+
+- **A disc is its number and a track its place on it**, until recognition
+  names them. The demo titles and covers are gone, and with them
+  `--faithful` and `BEO_FAITHFUL`, which only switched them off; a
+  `BEO_FAITHFUL` line left in the configuration is ignored.
+
 ## 0.2.0 — 2026-12-03
 
 ### Fixed
