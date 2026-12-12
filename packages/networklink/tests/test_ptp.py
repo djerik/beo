@@ -10,7 +10,10 @@ Invariants:
      multicast is only ever late;
   4. Delay_Resp: offset = T4 - T3 - RTT/2, median of the quick answers; an
      answer to someone else's request is ignored; unicast outranks multicast;
-  5. a new grandmaster drops everything and the next estimate is taken at once;
+  5. the grandmaster is the best announced dataset still heard, kept while
+     rivals announce, replaced when a better one appears or it falls silent
+     for three announce intervals; timing from any other clock is ignored; a
+     new grandmaster drops everything and the next estimate is taken at once;
   6. in use, the offset slews at most MAX_SLEW_NS_PER_S; idle, it jumps;
   7. until the network answers, the fallback offset is used, and at_ns/now_ns
      carry the lead like OffsetPtpClock.
@@ -42,8 +45,8 @@ def delay_resp(seq, t4_ns, requester=OUR_ID, gm=GM_ID):
     return header(DELAY_RESP, 54, gm, seq, control=3) + pack_timestamp(t4_ns) + requester + struct.pack(">H", 1)
 
 
-def announce(seq, gm=GM_ID):
-    body = (pack_timestamp(0) + struct.pack(">h", 0) + b"\x00" + bytes([128])
+def announce(seq, gm=GM_ID, priority1=128):
+    body = (pack_timestamp(0) + struct.pack(">h", 0) + b"\x00" + bytes([priority1])
             + bytes([0xFE, 0xFF, 0xFF, 0xFF]) + bytes([128]) + gm
             + struct.pack(">H", 0) + bytes([0xA0]))
     return header(ANNOUNCE, 64, gm, seq, control=5, log_interval=1) + body
@@ -151,7 +154,7 @@ def test_new_grandmaster_drops_the_offset_and_refixes_at_once():
     c.at_ns(1_001 * NS)                                        # in use
 
     other = clock_identity("00:09:a7:11:22:33")
-    c.handle(announce(1, gm=other), "203.0.113.20", 1_002 * NS)
+    c.handle(announce(1, gm=other, priority1=100), "203.0.113.20", 1_002 * NS)
     assert c.master_changes == 1 and c.master_ip == "203.0.113.20" and c.grandmaster == other
     assert not c.fixed and c.offset_ns is None
     c.handle(sync(1, gm=other), "203.0.113.20", 1_003 * NS)
@@ -165,6 +168,57 @@ def test_same_grandmaster_announced_again_changes_nothing():
     c.handle(announce(1), MASTER, 0)
     c.handle(announce(2), MASTER, 2 * NS)
     assert c.master_changes == 0
+
+
+RIVAL = "203.0.113.20"
+RIVAL_ID = clock_identity("00:09:a7:11:22:33")      # equal datasets: GM_ID is lower, so better
+
+
+def test_two_clocks_announcing_alternately_do_not_flip_the_grandmaster():
+    c = clock()
+    for i in range(10):
+        c.handle(announce(i, gm=RIVAL_ID), RIVAL, (2 * i) * NS)
+        c.handle(announce(i), MASTER, (2 * i + 1) * NS)
+    # the rival spoke first and was followed until the better clock was heard; never back
+    assert c.grandmaster == GM_ID and c.master_ip == MASTER and c.master_changes == 1
+    assert set(c.status()["announcers"]) == {GM_ID.hex(), RIVAL_ID.hex()}
+
+
+def test_timing_from_a_clock_that_is_not_followed_is_ignored():
+    c = clock()
+    c.handle(announce(1), MASTER, 0)
+    c.handle(announce(1, gm=RIVAL_ID), RIVAL, 0)
+    c.handle(sync(7), MASTER, 1_000 * NS)
+    c.handle(sync(7, gm=RIVAL_ID), RIVAL, 1_000 * NS + 1_000_000)    # same seq, other clock
+    c.handle(follow_up(7, 5_000 * NS), MASTER, 1_000 * NS + 5_000_000)
+    c.handle(follow_up(7, 9_000 * NS, gm=RIVAL_ID), RIVAL, 1_000 * NS + 6_000_000)
+    assert c.at_ns(1_000 * NS) == 5_000 * NS + PTP_LEAD_NS
+
+
+def test_a_better_clock_takes_over():
+    c = clock()
+    c.handle(announce(1), MASTER, 0)
+    c.handle(announce(1, gm=RIVAL_ID, priority1=127), RIVAL, NS)
+    assert c.grandmaster == RIVAL_ID and c.master_ip == RIVAL and c.master_changes == 1
+
+
+def test_a_silent_grandmaster_is_replaced_after_three_announce_intervals():
+    c = clock()
+    c.handle(announce(1), MASTER, 0)
+    c.handle(announce(1, gm=RIVAL_ID), RIVAL, 5 * NS)            # 5 s < 3 x 2 s
+    assert c.grandmaster == GM_ID
+    c.handle(announce(2, gm=RIVAL_ID), RIVAL, 7 * NS)            # 7 s > 6 s
+    assert c.grandmaster == RIVAL_ID and c.master_changes == 1
+
+
+def test_estimates_from_the_first_syncs_are_dropped_if_another_clock_is_best():
+    c = clock()
+    c.handle(sync(1, gm=RIVAL_ID), RIVAL, 1_000 * NS)
+    c.handle(follow_up(1, 9_000 * NS, gm=RIVAL_ID), RIVAL, 1_000 * NS + 5_000_000)
+    assert c.fixed and c.master_ip == RIVAL
+    c.handle(announce(1, gm=RIVAL_ID), RIVAL, 1_001 * NS)
+    c.handle(announce(1), MASTER, 1_001 * NS)
+    assert c.grandmaster == GM_ID and c.master_ip == MASTER and not c.fixed
 
 
 def test_a_fix_before_the_first_announce_does_not_name_the_grandmaster():

@@ -9,7 +9,9 @@ the fallback until the network answers.
 
 The products run ordinary PTPv2 (version 2, domain 0, two-step, Sync every
 second, Announce every two) and elect a grandmaster among themselves, exactly
-as the standard says. Two things differ from the standard:
+as the standard says. Products that do not hear each other each announce
+themselves, so the slave makes the same choice itself: the best dataset still
+heard. Two things differ from the standard:
 
   * the ports are 3319 (event: Sync, Delay_Req) and 3320 (general:
     Follow_Up, Announce, Delay_Resp), not 319/320;
@@ -49,7 +51,7 @@ import sys
 import threading
 import time
 import uuid
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, NamedTuple, Optional, Tuple
 
 from .fps import PTP_LEAD_NS
 
@@ -110,6 +112,46 @@ def message_kind(data: bytes) -> Optional[int]:
     return data[0] & 0x0F
 
 
+#: announce intervals without an Announce before a clock is taken as gone
+ANNOUNCE_RECEIPT_TIMEOUT = 3
+
+
+class Announced(NamedTuple):
+    """What an Announce says about the clock behind it."""
+    priority1: int
+    clock_class: int
+    accuracy: int
+    variance: int
+    priority2: int
+    identity: bytes
+    steps_removed: int
+    log_interval: int
+
+    @classmethod
+    def parse(cls, data: bytes) -> Optional["Announced"]:
+        if len(data) < 64:
+            return None
+        return cls(priority1=data[47], clock_class=data[48], accuracy=data[49],
+                   variance=struct.unpack(">H", data[50:52])[0], priority2=data[52],
+                   identity=bytes(data[53:61]), steps_removed=struct.unpack(">H", data[61:63])[0],
+                   log_interval=struct.unpack("b", data[33:34])[0])
+
+    @property
+    def rank(self) -> tuple:
+        """Lower is better, field by field in the standard's order."""
+        return (self.priority1, self.clock_class, self.accuracy, self.variance,
+                self.priority2, self.identity, self.steps_removed)
+
+    @property
+    def receipt_timeout_ns(self) -> int:
+        interval = 2.0 ** max(-3, min(4, self.log_interval))
+        return int(ANNOUNCE_RECEIPT_TIMEOUT * interval * NS)
+
+    def describe(self) -> str:
+        return "priority %d/%d, class %d, accuracy 0x%02x" % (
+            self.priority1, self.priority2, self.clock_class, self.accuracy)
+
+
 # ------------------------------------------------------------------ the clock
 
 
@@ -168,6 +210,9 @@ class PtpSlaveClock:
         self._mcast: List[int] = []                   # T1 - T2 per Sync/Follow_Up pair
         self._t2: Dict[int, int] = {}                 # Sync seq -> local arrival ns
         self._sent: Dict[int, int] = {}               # Delay_Req seq -> T3 local ns
+        # clockIdentity -> (its last Announce, its IP, local ns it was heard)
+        self._announcers: Dict[bytes, Tuple[Announced, str, int]] = {}
+        self._rivals_logged = False
         self._seq = 0
         self._fix = threading.Event()
         self._announced = threading.Event()
@@ -231,6 +276,8 @@ class PtpSlaveClock:
                 "responses": self.responses,
                 "follow_ups": self.follow_ups,
                 "master_changes": self.master_changes,
+                "announcers": {ident.hex(): {"ip": ip, "dataset": ds.describe()}
+                               for ident, (ds, ip, _) in self._announcers.items()},
             }
 
     # ------------------------------------------------------------- the clock
@@ -291,26 +338,55 @@ class PtpSlaveClock:
             self.responses += 1
         self._fix.set()
 
-    def _on_announce(self, grandmaster: bytes, src_ip: str) -> None:
-        if grandmaster == self.grandmaster:
-            return
+    def _on_announce(self, dataset: "Announced", src_ip: str, now_local_ns: int) -> None:
+        """Keep every clock that announces itself, and follow the best of those
+        still heard, as the standard's best master clock algorithm does.
+
+        Two products can both announce themselves as grandmaster, when they do
+        not hear each other. Following whichever spoke last makes the offset
+        jump between two unrelated clocks every second, and every listener
+        resyncs. The best dataset wins until a better one appears or it falls
+        silent for ANNOUNCE_RECEIPT_TIMEOUT announce intervals."""
         with self._lock:
-            if self.grandmaster is None:
-                log.info("PTP: grandmaster %s at %s", grandmaster.hex(), src_ip)
+            self._announcers[dataset.identity] = (dataset, src_ip, now_local_ns)
+            for ident, (ds, _, seen) in list(self._announcers.items()):
+                if now_local_ns - seen > ds.receipt_timeout_ns:
+                    del self._announcers[ident]
+            best, best_ip, _ = min(self._announcers.values(), key=lambda a: a[0].rank)
+            if best.identity == self.grandmaster:
+                self.master_ip = best_ip
+                switched = False
             else:
-                # another clock: every estimate so far is void, and the next
-                # one must be taken at once, not slewed toward
-                self.master_changes += 1
-                log.warning("PTP: grandmaster changed %s -> %s at %s; dropping the offset",
-                            self.grandmaster.hex(), grandmaster.hex(), src_ip)
-                self._unicast.clear()
-                self._mcast.clear()
-                self._sent.clear()
-                self._target_ns = None
-                self.offset_ns = None
-                self._fix.clear()
-            self.grandmaster = grandmaster
-            self.master_ip = src_ip
+                switched = True
+                previous = self.grandmaster
+                if previous is None:
+                    log.info("PTP: grandmaster %s at %s (%s)", best.identity.hex(), best_ip,
+                             best.describe())
+                else:
+                    self.master_changes += 1
+                    why = ("is better" if previous in self._announcers
+                           else "took over: %s fell silent" % previous.hex())
+                    log.warning("PTP: grandmaster %s at %s %s (%s); dropping the offset",
+                                best.identity.hex(), best_ip, why, best.describe())
+                if previous is not None or (self.master_ip not in (None, best_ip)):
+                    # another clock: every estimate so far is void, and the next
+                    # one must be taken at once, not slewed toward
+                    self._unicast.clear()
+                    self._mcast.clear()
+                    self._sent.clear()
+                    self._t2.clear()
+                    self._target_ns = None
+                    self.offset_ns = None
+                    self._fix.clear()
+                self.grandmaster = best.identity
+                self.master_ip = best_ip
+            if len(self._announcers) > 1 and (switched or not self._rivals_logged):
+                self._rivals_logged = True
+                log.warning("PTP: %d clocks announce themselves; following %s. %s",
+                            len(self._announcers), self.grandmaster.hex(),
+                            "; ".join("%s at %s (%s)" % (ds.identity.hex(), ip, ds.describe())
+                                      for ds, ip, _ in sorted(self._announcers.values(),
+                                                              key=lambda a: a[0].rank)))
         self._announced.set()
 
     # ----------------------------------------------------------------- wire
@@ -320,6 +396,15 @@ class PtpSlaveClock:
         if kind is None or data[4] != self.domain:
             return
         seq = struct.unpack(">H", data[30:32])[0]
+        if kind == ANNOUNCE:
+            dataset = Announced.parse(data)
+            if dataset is not None:
+                self._on_announce(dataset, src_ip, now_local_ns)
+            return
+        # Timing from any other clock would be mixed into this one's estimates;
+        # sequence numbers of two masters even collide in the Sync table.
+        if self.master_ip is not None and src_ip != self.master_ip:
+            return
         if kind == SYNC:
             if self.master_ip is None:
                 self.master_ip = src_ip
@@ -334,8 +419,6 @@ class PtpSlaveClock:
         elif kind == DELAY_RESP and len(data) >= 54:
             if data[44:52] == self.identity:
                 self._on_delay_resp(seq, ptp_timestamp(data), now_local_ns)
-        elif kind == ANNOUNCE and len(data) >= 64:
-            self._on_announce(data[53:61], src_ip)
 
     def _send_delay_req(self, sock: socket.socket) -> None:
         self._seq = (self._seq + 1) & 0xFFFF
