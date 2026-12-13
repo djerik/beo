@@ -215,12 +215,14 @@ product's volume reaches the second card through its mixer, which the
 application sets. That path is built and has not been run on hardware. Use
 case 7 has nothing yet.
 
-**Listening is off unless asked for, and so is enrolling.** `ListenerRole`
-answers a source, gives it our address and hands what arrives to a sink.
-`BEO_LISTEN` turns it on. A source accepts a listener only if it finds it in
-the configuration its network shares; `networklink.configuration` reads that
-document and adds the product's own entry when `BEO_ENROL` is set, and never
-otherwise, because it changes something every product on the network holds.
+**Listening is off unless asked for, and enrolling goes with it.**
+`ListenerRole` answers a source, gives it our address and hands what arrives
+to a sink. `BEO_LISTEN` turns it on. A source accepts a listener only if it
+finds it in the configuration its network shares, so a listening product
+that is not in it is no use; `networklink.configuration` reads that document
+and adds the product's own entry, as B&O's products add theirs. `BEO_ENROL=0`
+keeps a listening product out, for a test instance that borrows another
+product's identity. Nothing else in the document is changed or removed.
 
 **ALSA sits inside a protocol library, and moving it is not a move.** The rule
 says a library never opens a sound card, and the capture and playback classes

@@ -115,24 +115,32 @@ def main(argv=None) -> int:
                          "session open to, comma separated. Needs --beolink. With a "
                          "machine behind the product the stream is played into it, and "
                          "with an output of the product's own it is played there")
-    ap.add_argument("--enrol", action="store_true",
-                    default=os.environ.get("BEO_ENROL", "").strip() in ("1", "true", "yes", "on"),
+    ap.add_argument("--enrol", action=argparse.BooleanOptionalAction, default=None,
                     help="add this product to the configuration the network's products "
                          "share, if it is not in it (BEO_ENROL in the configuration). "
-                         "Sources play only to products that are. It changes a document "
-                         "every product holds, so it is not done unasked")
+                         "Sources play only to products that are, so a product that "
+                         "listens does it unless told not to")
     ap.add_argument("--playback-device", default=os.environ.get("BEO_PLAYBACK_DEVICE", "hw:0,0"),
                     help="the sound card output that feeds the machine "
                          "(BEO_PLAYBACK_DEVICE in the configuration)")
     ap.add_argument("--speaker-device", default=os.environ.get("BEO_SPEAKER_DEVICE", "").strip(),
                     help="a sound card output of the product's own, played to a speaker "
                          "directly (BEO_SPEAKER_DEVICE in the configuration), such as "
-                         "plughw:CARD=Headphones,DEV=0. What other products play to this "
-                         "one comes out there, beside the machine or with none. Needs --listen")
+                         "plughw:CARD=Headphones,DEV=0, or a Bluetooth speaker as "
+                         "bluealsa:DEV=<address>,PROFILE=a2dp. What other products play to "
+                         "this one comes out there, beside the machine or with none. Needs --listen")
     ap.add_argument("--speaker-mixer", default=os.environ.get("BEO_SPEAKER_MIXER", "").strip(),
                     help="the mixer control that sets the level of that output "
                          "(BEO_SPEAKER_MIXER in the configuration). Left out, it is the "
                          "card's playback volume with the widest range")
+    ap.add_argument("--speaker-latency-ms", type=int,
+                    default=int(os.environ.get("BEO_SPEAKER_LATENCY_MS", "").strip() or 0),
+                    help="how long that output takes to be heard, so that it plays in step "
+                         "with the other products (BEO_SPEAKER_LATENCY_MS in the "
+                         "configuration). Left out, 60 for a card and 250 for Bluetooth")
+    ap.add_argument("--remote", default=os.environ.get("BEO_REMOTE", "on"),
+                    help="take the buttons of a Beoremote One paired with the Pi over "
+                         "Bluetooth (BEO_REMOTE in the configuration): on or off")
     ap.add_argument("--web", default=os.environ.get("BEO_WEB", "on"),
                     help="the product's page at /web/, with its sound for a browser "
                          "(BEO_WEB in the configuration): on or off")
@@ -146,6 +154,9 @@ def main(argv=None) -> int:
                          "configuration). beolab-8 is the verified one; see "
                          "beo.mozart.profile.MOZART_TYPES for the rest")
     a, rest = ap.parse_known_args(argv)
+    if a.enrol is None:
+        from .admin import enrol_on
+        a.enrol = enrol_on(os.environ.get("BEO_ENROL", ""), a.listen)
 
     _configure_logging(a.log_level)
     log = logging.getLogger("beo-adapter")
@@ -231,7 +242,8 @@ def main(argv=None) -> int:
                     "not, so nothing will be played on it", a.speaker_device)
     elif a.speaker_device:
         from .speaker import Speaker
-        speaker = Speaker(a.speaker_device, profile.volume_maximum, a.speaker_mixer)
+        speaker = Speaker(a.speaker_device, profile.volume_maximum, a.speaker_mixer,
+                          a.speaker_latency_ms)
         facade.set_volume_listener(speaker.volume)
         log.info("own output: %s", a.speaker_device)
 
@@ -251,8 +263,16 @@ def main(argv=None) -> int:
         facade.serve("/web", web.serve)
         log.info("web page at /web/, sound sent as %s %s", a.web_format, a.web_bitrate)
 
+    # A Beoremote One is looked for whether or not one is paired yet: it may
+    # be paired later, and costs nothing while it is not there.
+    if a.remote.strip().lower() not in _OFF + ("0", "false"):
+        from .remote import Remote, RemoteInput
+        RemoteInput(Remote(facade)).start()
+
     def beolink_out(*args, **kw):
         out = BeolinkOut(*args, sources=sources_for(machine), **kw)
+        if directory is not None:
+            out.is_mozart = directory.is_mozart
         if web is not None:
             web.machine = out.capture
             if out.tone:

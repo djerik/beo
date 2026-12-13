@@ -16,9 +16,14 @@ fallback.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from typing import Dict, Iterable, List, Optional
 
 from beo.networklink.audio import AlsaCapture, Fanout, ToneSource
@@ -120,6 +125,9 @@ class BeolinkOut:
         # ends up playing is known seconds later, in the expand thread. The
         # facade sets this so the app is told "joined" when it is true.
         self.on_expand_result = None
+        # callable(jid) -> bool: whether a product is a Mozart product. Such a
+        # listener is asked to join, as the app asks it, rather than called.
+        self.is_mozart = lambda jid: False
         # Name what the machine plays from its sound (beo_adapter.recognition),
         # with listeners or without. Off unless asked for: snippets of the
         # sound are sent to Shazam. The page switches it while we run.
@@ -179,6 +187,12 @@ class BeolinkOut:
         if listener_jid in self.listeners():
             self._report(listener_jid, True)
             return True
+        if self.is_mozart(listener_jid):
+            return self._ask_to_join(listener_jid, peer_d)
+        return self._call(listener_jid, peer_d)
+
+    def _call(self, listener_jid: str, peer_d: dict) -> bool:
+        """Bring in a listener by calling it, as one product expands to another."""
         peer = Peer(jid=listener_jid, ip=peer_d["ipAddress"], name=peer_d.get("friendlyName", ""),
                     product_type=peer_d.get("productType", ""))
         # No check of the listener's own rate: the rate a product SENDS as a
@@ -206,6 +220,57 @@ class BeolinkOut:
         t.start()
         return True
 
+    # How long a Mozart product asked to join has to open its session and
+    # begin playing before the join is reported as failed.
+    JOIN_WAIT_S = 20.0
+
+    def _ask_to_join(self, listener_jid: str, peer_d: dict) -> bool:
+        """Bring in a Mozart product the way the app does: ask it to join us,
+        through its own API, and let it call. The app never expands to one,
+        and one called the way another product is has been seen to say yes and
+        play nothing."""
+        name = peer_d.get("friendlyName") or listener_jid
+        url = "http://%s/api/v1/beolink/join/%s" % (
+            peer_d["ipAddress"], urllib.parse.quote(self.jid, safe="@."))
+
+        def drive():
+            joined = asked = False
+            try:
+                request = urllib.request.Request(url, data=b"", method="POST")
+                with urllib.request.urlopen(request, timeout=5) as r:
+                    answer = r.read().decode("utf-8", "replace")
+                try:
+                    answer = json.loads(answer).get("requestID", answer)
+                except (ValueError, AttributeError):
+                    pass
+                asked = True
+                log.info("asked %s to join us itself (request %s)", name, answer or "-")
+                deadline = time.monotonic() + self.JOIN_WAIT_S
+                while time.monotonic() < deadline:
+                    if listener_jid in self.listeners():
+                        joined = True
+                        break
+                    time.sleep(0.5)
+                if not joined:
+                    log.warning("%s was asked to join and did not come within %.0f s",
+                                name, self.JOIN_WAIT_S)
+            except (urllib.error.URLError, OSError) as e:
+                log.warning("%s could not be asked to join (%s); calling it instead", name, e)
+            finally:
+                with self._lock:
+                    self._pending.pop(listener_jid, None)
+            if asked:
+                self._report(listener_jid, joined)
+            else:
+                # Not every product announced as Mozart has the Mozart join.
+                self._call(listener_jid, peer_d)
+
+        t = threading.Thread(target=drive, name="join-" + peer_d["ipAddress"], daemon=True)
+        with self._lock:
+            self._pending[listener_jid] = t
+        t.start()
+        return True
+
     def accept(self, session, stanza) -> bool:
         """A product that has borrowed one of our sources opened this session
         itself and asks for the source with its own Connect. Answer it as a
@@ -215,6 +280,9 @@ class BeolinkOut:
         key = stanza.tag("sourceId") or ""
         source = next((s for s in self.playable if s.key == key), None)
         if source is None:
+            log.warning("a Connect from %s for %r, which is none of %s",
+                        stanza.from_jid or session.peer_jid or "?", key,
+                        ", ".join(s.key for s in self.playable))
             return False
         jid = stanza.from_jid or session.peer_jid or ""
         known = self._peer(jid) or {}
@@ -322,7 +390,11 @@ class BeolinkOut:
 
         def now():
             a = facade._active
-            playing = a.get("source") is None and a.get("state") == "started"
+            # While the product listens to another, the machine is given that
+            # one's sound, and what it says of its own discs is not playing:
+            # asking for their sound would take the machine off the stream.
+            heard = getattr(facade._beolink_in, "listening_to", None)
+            playing = a.get("source") is None and a.get("state") == "started" and not heard
             return a.get("cd"), a.get("track"), playing, facade._power.get("value") == "standby"
         return Recognizer(self.capture, now, facade.set_recognized, facade.forget_recognized,
                           shazam=shazam, store=Store(CACHE_PATH),

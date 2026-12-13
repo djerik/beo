@@ -39,6 +39,9 @@ class NotificationServer:
         self._clients = []
         self._lock = threading.Lock()
         self._sock = None
+        # Called after every event, with its type: whoever else follows the
+        # same changes, without a client of its own.
+        self.after_send = []
 
     # ---- lifecycle ---------------------------------------------------------
     def start(self):
@@ -170,6 +173,11 @@ class NotificationServer:
     # ---- broadcasting ------------------------------------------------------
     def send(self, event_type, event_data):
         """Push one {"eventType", "eventData"} envelope to every client."""
+        for hook in list(self.after_send):
+            try:
+                hook(event_type)
+            except Exception:       # noqa: BLE001
+                log.exception("a follower of %s failed", event_type)
         msg = json.dumps({"eventType": event_type, "eventData": event_data}).encode()
         with self._lock:
             targets = list(self._clients)

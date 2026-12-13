@@ -184,6 +184,9 @@ for c in $CARDS; do
   esac
 done
 if [ -n "$CARDS" ]; then echo "   found: $CARDS"; else echo "   none found"; fi
+# A Bluetooth speaker is offered beside the cards where the Pi has a radio.
+BT=0
+ls /sys/class/bluetooth 2>/dev/null | grep -q '^hci' && BT=1
 
 # The Pi's own jack is a line in the boot configuration, and it comes up as a
 # card only at the next start. It is offered where the board has one, turned
@@ -238,14 +241,59 @@ choose_machine_card() {   # -> WIRED: the card the machine is wired to, or nothi
   done
 }
 
-choose_speaker() {   # choose_speaker <default> -> SPEAKER, one of FREE or none
+choose_speaker() {   # choose_speaker <default> -> SPEAKER (one of FREE, bluetooth or none) and SPEAKER_DEVICE
+  local offer="$FREE"
+  [ "$BT" = "0" ] || offer="${offer}bluetooth "
   SPEAKER="$1"
-  [ -n "$FREE" ] || return 0
-  SPEAKER="$(ask "   a sound card that plays to a speaker directly (${FREE}/ none)" "$SPEAKER")"
-  while [ "$SPEAKER" != "none" ] && ! printf ' %s ' "$FREE" | grep -q " $SPEAKER "; do
-    echo "   not a sound card that is free here: $SPEAKER"
-    SPEAKER="$(ask "   a sound card that plays to a speaker directly (${FREE}/ none)" "none")"
+  SPEAKER_DEVICE=""
+  [ -n "$offer" ] || { SPEAKER=none; return 0; }
+  SPEAKER="$(ask "   a speaker this product plays to directly (${offer}/ none)" "$SPEAKER")"
+  while [ "$SPEAKER" != "none" ] && ! printf ' %s ' "$offer" | grep -q " $SPEAKER "; do
+    echo "   not a sound card that is free here, nor bluetooth: $SPEAKER"
+    SPEAKER="$(ask "   a speaker this product plays to directly (${offer}/ none)" "none")"
   done
+  case "$SPEAKER" in
+    none) ;;
+    bluetooth) choose_bluetooth; [ -n "$SPEAKER_DEVICE" ] || SPEAKER=none ;;
+    *) SPEAKER_DEVICE="plughw:CARD=$SPEAKER,DEV=0" ;;
+  esac
+}
+
+choose_bluetooth() {   # -> SPEAKER_DEVICE: the paired speaker's, or nothing
+  # BlueALSA makes a Bluetooth speaker an ALSA output like a card, which is
+  # all the service writes to: there is no sound server on a Pi like this.
+  echo "   BlueALSA, which plays to Bluetooth speakers"
+  # Packaged under these names from bookworm on, as one package before.
+  if ! sudo apt-get install -y -q bluez bluez-alsa-utils libasound2-plugin-bluez &&
+     ! sudo apt-get install -y -q bluez bluealsa; then
+    echo "   could not be installed; no Bluetooth speaker"
+    return 0
+  fi
+  # The daemon was renamed in a later BlueALSA; whichever this one has.
+  sudo systemctl enable --now bluealsa 2>/dev/null || sudo systemctl enable --now bluealsad 2>/dev/null || true
+  sudo bluetoothctl power on >/dev/null 2>&1 || true
+  echo "   put the speaker in pairing mode; looking for it for 20 s"
+  sudo bluetoothctl --timeout 20 scan on >/dev/null 2>&1 || true
+  sudo bluetoothctl devices | sed -n 's/^Device \([0-9A-Fa-f:]\{17\}\) \(.*\)$/     \1  \2/p'
+  local mac
+  mac="$(ask "   the address of the speaker, from the list (or none)" none)"
+  while [ "$mac" != "none" ] && ! echo "$mac" | grep -Eq '^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$'; do
+    echo "   not an address: $mac"
+    mac="$(ask "   the address of the speaker, from the list (or none)" none)"
+  done
+  [ "$mac" != "none" ] || return 0
+  mac="$(echo "$mac" | tr a-f A-F)"
+  # Trusted, so that the speaker may connect again by itself when it is
+  # turned on, without anyone at the Pi.
+  sudo bluetoothctl --timeout 20 pair "$mac" >/dev/null 2>&1 || true
+  sudo bluetoothctl trust "$mac" >/dev/null 2>&1 || true
+  sudo bluetoothctl --timeout 10 connect "$mac" >/dev/null 2>&1 || true
+  if ! sudo bluetoothctl info "$mac" | grep -q "Paired: yes"; then
+    echo "   $mac did not pair; no Bluetooth speaker. Pairing mode, and run this again"
+    return 0
+  fi
+  echo "   paired with $(sudo bluetoothctl info "$mac" | sed -n 's/^[[:space:]]*Name: //p')"
+  SPEAKER_DEVICE="bluealsa:DEV=$mac,PROFILE=a2dp"
 }
 
 # Earlier installations ran under other service names and owned the same
@@ -355,12 +403,13 @@ if [ -f "$CONF" ]; then
     free_cards ""
   fi
   SPEAKER=none
-  if [ -n "$FREE" ] && [ -z "$(conf_get BEO_SPEAKER_DEVICE)" ]; then
+  SPEAKER_DEVICE=""
+  if { [ -n "$FREE" ] || [ "$BT" = "1" ]; } && [ -z "$(conf_get BEO_SPEAKER_DEVICE)" ]; then
     echo "   no BEO_SPEAKER_DEVICE: what other products play to this one does not"
     echo "   come out on a speaker of its own"
     choose_speaker none
-    if [ "$SPEAKER" != "none" ]; then
-      conf_set BEO_SPEAKER_DEVICE "plughw:CARD=$SPEAKER,DEV=0"
+    if [ -n "$SPEAKER_DEVICE" ]; then
+      conf_set BEO_SPEAKER_DEVICE "$SPEAKER_DEVICE"
       # A speaker with nobody playing to it is silent, so listening goes on
       # with it, and listening is built on the streaming side.
       case "$(conf_get BEO_BEOLINK)" in 1|true|yes|on) ;; *) conf_set BEO_BEOLINK 1 ;; esac
@@ -370,7 +419,7 @@ if [ -f "$CONF" ]; then
   if [ "$MACHINE" != "none" ] && [ -z "$MACHINE_CARD" ] && [ "$(echo $CARDS | wc -w)" -gt 1 ]; then
     echo "   more than one sound card, and the machine's is not named: hw:0,0 is"
     echo "   whichever comes up first"
-    if [ -n "$WIRED" ] && { [ "$SPEAKER" != "none" ] || [ "$JACK_TURNED_ON" = "1" ]; }; then
+    if [ -n "$WIRED" ] && { [ "${SPEAKER_DEVICE#plughw:}" != "$SPEAKER_DEVICE" ] || [ "$JACK_TURNED_ON" = "1" ]; }; then
       # What was just agreed to is what made the second card, and without
       # this the machine would lose its own at the next start.
       conf_set BEO_PLAYBACK_DEVICE "hw:CARD=$WIRED,DEV=0"
@@ -458,13 +507,11 @@ print(99000000 + int(hashlib.sha256(seed.encode()).hexdigest()[:12], 16) % 10000
     choose_speaker none
   fi
   LISTEN=off
-  SPEAKER_DEVICE=""
-  if [ "$SPEAKER" != "none" ]; then
+  if [ -n "$SPEAKER_DEVICE" ]; then
     # A speaker with nobody playing to it is silent, so listening goes on
     # with it, and listening is built on the streaming side.
     BEOLINK=1
     LISTEN=on
-    SPEAKER_DEVICE="plughw:CARD=$SPEAKER,DEV=0"
   fi
 
   sudo tee "$CONF" >/dev/null <<EOF
@@ -509,10 +556,10 @@ BEO_RECOGNITION=off
 # to hold a session open to, comma separated. Needs BEO_BEOLINK.
 BEO_LISTEN=$LISTEN
 
-# 1 = add this product to the configuration the network's products share, if
-# it is not in it. Sources play only to products that are. It changes a
-# document every product holds, so it is not done unasked.
-BEO_ENROL=0
+# Add this product to the configuration the network's products share, if it
+# is not in it: sources play only to products that are. Empty follows
+# BEO_LISTEN; 0 keeps a listening product out, as on a test instance.
+BEO_ENROL=
 
 # The sound card the machine is wired to: the output that feeds it and the
 # input its sound is captured from. hw:0,0 is the first card to come up; with
@@ -521,10 +568,12 @@ BEO_PLAYBACK_DEVICE=$PLAYBACK_DEVICE
 BEO_CAPTURE_DEVICE=$CAPTURE_DEVICE
 
 # A sound card that plays to a speaker directly, as plughw:CARD=<card>,DEV=0,
-# or empty for none. What other products play to this one comes out there,
-# beside the machine or with none. Needs BEO_LISTEN. The product's volume is
-# set on the card's mixer; BEO_SPEAKER_MIXER names the control when the one
-# with the widest range is not the right one.
+# a Bluetooth speaker, as bluealsa:DEV=<address>,PROFILE=a2dp, or empty for
+# none. What other products play to this one comes out there, beside the
+# machine or with none. Needs BEO_LISTEN. The product's volume is set on the
+# card's mixer; BEO_SPEAKER_MIXER names the control when the one with the
+# widest range is not the right one. BEO_SPEAKER_LATENCY_MS is how long the
+# speaker takes to be heard, when it is not in step with the other products.
 BEO_SPEAKER_DEVICE=$SPEAKER_DEVICE
 
 BEO_LOG_LEVEL=INFO
@@ -556,6 +605,64 @@ case "$RECOGNITION" in
   *)
     echo "   off; BEO_RECOGNITION=on in $CONF names what the machine plays" ;;
 esac
+
+echo "== Beoremote One"
+# The remote's power button is a keyboard's power key to the system, which
+# would switch the Pi off; the service holds the remote's keys while it
+# runs, and the system is told to leave the key alone for the moments it
+# does not.
+if [ "$BT" = "1" ]; then
+  if [ ! -f /etc/systemd/logind.conf.d/beo-remote.conf ]; then
+    sudo mkdir -p /etc/systemd/logind.conf.d
+    printf '[Login]\nHandlePowerKey=ignore\n' | sudo tee /etc/systemd/logind.conf.d/beo-remote.conf >/dev/null
+    sudo systemctl kill -s HUP systemd-logind 2>/dev/null || true
+  fi
+  paired="$(sudo bluetoothctl devices Paired 2>/dev/null | grep BEORC | head -1)"
+  [ -n "$paired" ] || paired="$(sudo bluetoothctl paired-devices 2>/dev/null | grep BEORC | head -1)"
+  if [ -n "$paired" ]; then
+    echo "   paired: ${paired#Device }"
+  elif [ "$(ask "   pair a Beoremote One? (y/n)" n)" = "y" ]; then
+    sudo bluetoothctl power on >/dev/null 2>&1 || true
+    echo "   on the remote: hold Back and Home until it says Open for pairing;"
+    echo "   looking for it for 30 s"
+    sudo bluetoothctl --timeout 30 scan on >/dev/null 2>&1 || true
+    mac="$(sudo bluetoothctl devices | sed -n 's/^Device \([0-9A-Fa-f:]\{17\}\) BEORC.*/\1/p' | head -1)"
+    if [ -z "$mac" ]; then
+      echo "   no Beoremote One was seen; run this again with the remote open for pairing"
+    else
+      # BlueZ connects with a supervision timeout too short for the remote
+      # to answer in, and the connection is lost before pairing begins. The
+      # parameters BlueZ keeps for a device are the ones it connects with.
+      adapter="$(ls /var/lib/bluetooth 2>/dev/null | head -1)"
+      if [ -n "$adapter" ]; then
+        dir="/var/lib/bluetooth/$adapter/$mac"
+        sudo mkdir -p "$dir"
+        sudo test -f "$dir/info" || printf '[General]\nName=BEORC\nAddressType=public\n' | sudo tee "$dir/info" >/dev/null
+        if ! sudo grep -q '^\[ConnectionParameters\]' "$dir/info"; then
+          printf '\n[ConnectionParameters]\nMinInterval=12\nMaxInterval=24\nLatency=0\nTimeout=500\n' | sudo tee -a "$dir/info" >/dev/null
+        fi
+        sudo chmod 600 "$dir/info"
+        sudo systemctl restart bluetooth
+        sleep 2
+        sudo bluetoothctl power on >/dev/null 2>&1 || true
+        sudo bluetoothctl --timeout 8 scan on >/dev/null 2>&1 || true
+      fi
+      # Trusted, so that it connects again by itself each time it wakes.
+      sudo bluetoothctl --timeout 20 pair "$mac" >/dev/null 2>&1 || true
+      sudo bluetoothctl trust "$mac" >/dev/null 2>&1 || true
+      sudo bluetoothctl --timeout 10 connect "$mac" >/dev/null 2>&1 || true
+      if sudo bluetoothctl info "$mac" | grep -q "Paired: yes"; then
+        echo "   paired with $mac"
+      else
+        echo "   $mac did not pair; run this again with the remote open for pairing"
+      fi
+    fi
+  else
+    echo "   none paired; run this again to pair one"
+  fi
+else
+  echo "   no Bluetooth on this machine"
+fi
 
 echo "== service"
 # Which version this is, for the service to say in its log. Asked here, by

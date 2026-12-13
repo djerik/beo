@@ -15,7 +15,7 @@ One file, `/etc/beo/product.env`, read by systemd:
     BEO_ML_INTERFACE=mdt1
     BEO_BEOLINK=1
     BEO_LISTEN=off
-    BEO_ENROL=0
+    BEO_ENROL=
     BEO_PLAYBACK_DEVICE=hw:0,0
     BEO_CAPTURE_DEVICE=hw:0,0
     BEO_SPEAKER_DEVICE=
@@ -102,7 +102,7 @@ than the display's twelve characters scrolls, slowly, normally or fast, or
 stands cut to the display. The choice is kept in `/etc/beo/display`
 (`BEO_DISPLAY_FILE`).
 
-The rest are written as off. They need `BEO_BEOLINK`.
+The rest are written as off, and `BEO_ENROL` empty. They need `BEO_BEOLINK`.
 
 `BEO_LISTEN=on` lets other products play to this one. The product then also
 listens on ports 5222 and 1234 and announces itself to the other products.
@@ -113,17 +113,20 @@ With neither it is received and not played. A list of addresses instead of
 sending its music and asks its listeners to fall silent, so while it says it
 pauses, every output here plays silence instead.
 
-`BEO_ENROL=1` lets the product add itself to the configuration the products
+`BEO_ENROL` lets the product add itself to the configuration the products
 on the network share. A source plays only to products it finds there, so
-without an entry nothing will offer this product as a listener. The entry
+without an entry nothing will offer this product as a listener. Left empty it
+follows `BEO_LISTEN`, so a product that listens enrols; `0` keeps it out, for
+a test instance that borrows another product's identity, and `1` enrols one
+that does not listen. The entry
 also lists the machine's sources, CD and Radio on a music system, which is
 what the other products borrow: under *Link to other products* on a Beoplay
 M3, or with Join on any of them while the machine plays, a product plays the
 machine's source, switches it from CD to Radio and back, and pauses, plays
-and skips it with its own keys. It is a setting of its own because it changes
-a document every product holds: it adds this product's entry if there is
-none, sends the entry again when it no longer says what the product writes,
-and never removes anything.
+and skips it with its own keys. It changes a document every product holds,
+and only so far: it adds this product's entry if there is none, sends the
+entry again when it no longer says what the product writes, and never removes
+anything.
 
 `BEO_PLAYBACK_DEVICE` is the sound card output that feeds the machine, and
 `BEO_CAPTURE_DEVICE` the input its sound is captured from. `hw:0,0` is the
@@ -133,7 +136,8 @@ the name `aplay -l` prints after the card's number. Turning on the Pi's own
 jack makes a second card, so name the machine's before you do.
 
 `BEO_SPEAKER_DEVICE` is a sound card that plays to a speaker directly, such as
-`plughw:CARD=Headphones,DEV=0` for the Pi's own jack. Empty means none. What
+`plughw:CARD=Headphones,DEV=0` for the Pi's own jack, or a Bluetooth speaker
+paired with the Pi, as `bluealsa:DEV=<address>,PROFILE=a2dp`. Empty means none. What
 other products play to this one comes out there. It needs `BEO_LISTEN`, and it does not need a
 machine: with one, both play, each block at the same time on the network's
 clock. The two cards do not have the same delay, so in one room the pair can
@@ -143,6 +147,38 @@ The product's volume and mute are set on that card's mixer, with the top of
 the app's scale as the card's full level. The control is the card's playback
 volume with the widest range; `BEO_SPEAKER_MIXER` names another. A machine is
 not affected: it has a volume of its own.
+
+A Bluetooth speaker is played through BlueALSA, which the installer sets up
+when it pairs one. Its mixer control is the speaker's own volume where it has
+one. It is heard later than a card, by a fifth of a second or more, and each
+block is written that much ahead of its time so that it plays in step with
+the other products: 250 ms unless `BEO_SPEAKER_LATENCY_MS` says otherwise,
+and 60 ms for a card. When the speaker is behind or ahead of another room,
+that is the number to change. A speaker that is turned off or out of reach is
+tried again every few seconds while the stream lasts, and is given the
+product's volume again when it is back.
+
+The Pi's Bluetooth and its WiFi share one radio, and a speaker played over it
+can stutter while the Pi is on 2.4 GHz WiFi. A cable, or 5 GHz, avoids it.
+
+A Beoremote One BT paired with the Pi works the product as it works a
+speaker of B&O's own. The installer pairs one: hold Back and Home on the
+remote until it says *Open for pairing*, and answer yes. Its buttons:
+
+| Button | What it does |
+|---|---|
+| Volume, mute | the product's volume, as the app's slider; held, the volume goes on |
+| Play | plays, or pauses what plays |
+| Left/right, up/down | the next or previous track |
+| The digits | a disc; after the centre button, a track on it, as on the machine's own remote |
+| MUSIC | switches the product on with its own source |
+| MUSIC held for a second | joins what another product plays |
+| Power | standby |
+
+The remote's own display is not filled in: what it lists is told to it by a
+product in a way not known here. The installer tells the system to leave a
+keyboard's power key alone, since the remote's would otherwise switch the Pi
+off. `BEO_REMOTE=off` makes the service leave the remote alone.
 
 The product has a page of its own at `http://<product>.local/web/`, on the
 port the app uses. It controls the product the way the app does, and plays

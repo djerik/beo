@@ -248,3 +248,68 @@ def test_without_a_sound_card_recognition_cannot_be_switched_on(out, monkeypatch
     out.recognizer = None
     out.set_recognition(True)
     assert out.recognizer is None and out.recognition_status()["available"] is False
+
+
+class Answer:
+    """What a Mozart product answers a join request with."""
+
+    def __init__(self, body=b'{"requestID": "r1", "result": "/api/v1/beolink/join-result/r1"}'):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self):
+        return self.body
+
+
+@pytest.fixture
+def mozart(app, directory, monkeypatch):
+    """The speaker announces itself as a Mozart product."""
+    import beo_adapter.streaming as streaming
+    directory.append(SPEAKER)
+    app.out.is_mozart = lambda jid: jid == SPEAKER["jid"]
+    app.out.JOIN_WAIT_S = 1.0
+    app.asked = []
+    playing = []
+    app.playing = playing
+    monkeypatch.setattr(app.out, "listeners", lambda: list(playing))
+
+    def urlopen(request, timeout=None):
+        app.asked.append((request.get_method(), request.full_url))
+        playing.append(SPEAKER["jid"])           # it calls us, and plays
+        return Answer()
+    monkeypatch.setattr(streaming.urllib.request, "urlopen", urlopen)
+    return app
+
+
+def test_a_mozart_product_is_asked_to_join_as_the_app_asks_it(mozart):
+    assert mozart.expand(SPEAKER["jid"]) == 202
+    assert mozart.out.reported.wait(3)
+    assert mozart.asked == [("POST", "http://192.0.2.10/api/v1/beolink/join/" + OWN)]
+    assert mozart.out.expanded == [], "it is not called the way an ASE product is"
+    assert mozart.joined() == [SPEAKER["jid"]]
+
+
+def test_a_mozart_product_that_never_comes_is_not_reported_joined(mozart, monkeypatch):
+    import beo_adapter.streaming as streaming
+    monkeypatch.setattr(streaming.urllib.request, "urlopen",
+                        lambda request, timeout=None: Answer())
+    assert mozart.expand(SPEAKER["jid"]) == 202
+    assert mozart.out.reported.wait(3)
+    assert mozart.joined() == [] and mozart.out.expanded == []
+
+
+def test_a_product_without_the_mozart_join_is_called_instead(mozart, monkeypatch):
+    import urllib.error
+    import beo_adapter.streaming as streaming
+
+    def refuse(request, timeout=None):
+        raise urllib.error.HTTPError(request.full_url, 404, "Not Found", None, None)
+    monkeypatch.setattr(streaming.urllib.request, "urlopen", refuse)
+    assert mozart.expand(SPEAKER["jid"]) == 202
+    assert mozart.out.done.wait(3)
+    assert [p.jid for p in mozart.out.expanded] == [SPEAKER["jid"]]

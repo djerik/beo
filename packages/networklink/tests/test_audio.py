@@ -1,6 +1,8 @@
 import struct
+import time
+from types import SimpleNamespace
 
-from beo.networklink.audio import Fanout, Silence, ToneSource
+from beo.networklink.audio import AlsaPlayback, Fanout, Silence, ToneSource
 from beo.networklink.fps import FORMAT_44100
 
 
@@ -192,3 +194,58 @@ def test_a_fanout_counts_the_blocks_it_drops_for_a_slow_subscriber_and_says_so(c
     with caplog.at_level(logging.WARNING, logger="beo.networklink.audio"):
         fan.unsubscribe("slow")
     assert any("dropped for slow" in r.message for r in caplog.records)
+
+
+class Player:
+    """aplay as far as the playback writes to it: one that has ended refuses
+    every block."""
+
+    def __init__(self, ended=False):
+        self.ended, self.written = ended, []
+        self.stdin = self
+
+    def write(self, pcm):
+        if self.ended:
+            raise BrokenPipeError
+        self.written.append(pcm)
+
+    def flush(self):
+        pass
+
+    def kill(self):
+        self.ended = True
+
+    def wait(self, timeout=None):
+        return 0
+
+
+def test_a_player_that_ends_is_started_again_and_told_so():
+    players = [Player(ended=True), Player(ended=True), Player()]
+    back = []
+    p = AlsaPlayback(reopen_s=0.01, reopened=lambda: back.append(1))
+    p._spawn = lambda: players.pop(0)
+    p.start()
+    # A stream goes on while the speaker is away; what meets an ended player
+    # is lost, and the first block the new one takes says it is back.
+    for _ in range(300):
+        if back:
+            break
+        p.write(SimpleNamespace(device_ns=0, pcm=b"a"))
+        time.sleep(0.01)
+    playing = p.proc
+    p.stop()
+    assert back == [1] and playing.written and p.played == len(playing.written)
+
+
+def test_without_reopen_a_player_that_ends_is_left():
+    p = AlsaPlayback()
+    p._spawn = lambda: Player(ended=True)
+    p.start()
+    p.write(SimpleNamespace(device_ns=0, pcm=b"a"))
+    for _ in range(200):
+        if p.q.empty():
+            break
+        time.sleep(0.01)
+    time.sleep(0.05)
+    assert p.played == 0 and not p._down
+    p.stop()

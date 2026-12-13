@@ -527,6 +527,22 @@ products read them to learn what we are. A product that promises a service in
   JSON with the connection held open. The parser reads a line at a time and
   requires each to begin with `{`. We announced it and answered 404, and were
   polled several times a second by a product trying to subscribe.
+  A remote's join screen, another product's Link screen and a home
+  controller show a product as playing only from what this stream says. A
+  Beoplay M3 opens it with SOURCE, NOW_PLAYING_ENDED or what plays,
+  PROGRESS_INFORMATION, VOLUME and SOFTWARE_UPDATE_STATE, then sends each
+  change as it happens, every notification followed by an empty line and an
+  empty line on its own every few seconds to keep the connection. Playing,
+  SOURCE carries `primary` (the source's id, `CD:jid`), `primaryJid` and a
+  `primaryExperience` with the source, its `listener` list (listeners first,
+  the product itself last), `lastUsed` and `state`; at rest its data is `{}`.
+  A listener coming or going is SOURCE_EXPERIENCE_CHANGED with the
+  experience alone. PROGRESS_INFORMATION's `state` is `play`, `pause` or
+  `stop`, not the app's `started`; it comes every second while a track
+  plays. A disc's track is NOW_PLAYING_STORED_MUSIC (`name`, `artist`,
+  `album`, `duration`, `trackImage`), a station NOW_PLAYING_NET_RADIO.
+  VOLUME is `{"speaker": {"level", "muted", "range": {"minimum",
+  "maximum"}}}`.
 - **`/BeoZone/Zone/ActiveSources`.** The app reads the group out of it: the
   capabilities list holds those who can be added, the listener list those
   listening now. Without the listener list the app has nothing to draw, and

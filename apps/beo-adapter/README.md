@@ -46,8 +46,8 @@ only thing that changes what the app is told, so the app never shows a disc the
 machine is not actually playing. Commands go the other way as virtual
 remote-control presses.
 
-Listening is off unless `BEO_LISTEN` is set, and the product adds itself to
-the network's shared configuration only when `BEO_ENROL` is set;
+Listening is off unless `BEO_LISTEN` is set, and a product that listens adds
+itself to the network's shared configuration unless `BEO_ENROL=0`;
 [docs/configuration.md](https://github.com/djerik/beo/blob/main/docs/configuration.md) says what each does. When a stream
 arrives the machine is asked to play a network source first, and the sound
 card is opened only once it has agreed. A card set in `BEO_SPEAKER_DEVICE`

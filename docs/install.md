@@ -47,8 +47,8 @@ there; run from a script, it takes the defaults. `--copy` copies without
 installing, which leaves the service running the code it started with.
 
 It asks four things: which product the app should draw, what is behind it,
-what the product should be called in the app, and which sound card, if any,
-plays to a speaker directly. All four have defaults, and `--quiet` takes the
+what the product should be called in the app, and which sound card or
+Bluetooth speaker, if any, it plays to directly. All four have defaults, and `--quiet` takes the
 defaults without asking. The name suggested is that of the machine chosen, or
 of the product when there is none. With a machine the default is no speaker of its own.
 With none it is the first card found, a card added to the Pi before the Pi's
@@ -61,6 +61,12 @@ Where the Pi's own jack is off it asks one more: whether to turn it on. The
 default is no. On a yes it keeps a copy of `config.txt` beside it, adds the
 line, and offers the jack as a card to choose straight away; the jack plays
 from the next restart of the Pi, which the installer leaves to you.
+
+`bluetooth` is offered beside the cards where the Pi has a Bluetooth radio.
+Chosen, it installs BlueALSA, which makes the speaker a sound output like a
+card, looks for speakers in pairing mode for 20 seconds, and asks for the
+address of one from the list. That one is paired and trusted, so that it can
+connect again by itself when it is turned on.
 
 On a Pi that is already installed it asks about the speaker only, and only
 while the configuration has none. On an answer it sets `BEO_SPEAKER_DEVICE`,

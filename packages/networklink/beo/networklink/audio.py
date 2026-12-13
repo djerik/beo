@@ -362,13 +362,20 @@ class AlsaPlayback:
 
     Blocks are queued and written by a thread of their own: aplay blocks while
     the card is not clocked, and the receiver must never wait for it.
+
+    ``latency_ms`` is how long the output takes from aplay to the ear: each
+    block is written that much ahead of its time. A card is a few periods; a
+    Bluetooth speaker is a fifth of a second or more. With ``reopen_s`` a
+    player that ends is started again at that interval until it stays up,
+    for an output that comes and goes, such as a speaker turned off, and
+    ``reopened`` is called each time it is back.
     """
 
     LATE_NS = 150_000_000          # older than this when its turn comes: dropped
     SANE_NS = 5_000_000_000        # further ahead than this is another clock, not a delay
 
     def __init__(self, device: str = "hw:0,0", fmt: AudioFormat = FORMAT_44100, *,
-                 now_ns=None, latency_ms: int = 60, depth: int = 256):
+                 now_ns=None, latency_ms: int = 60, depth: int = 256, reopen_s: float = 0, reopened=None):
         self.device = device
         self.format = fmt
         self.now_ns = now_ns
@@ -379,23 +386,29 @@ class AlsaPlayback:
         self.dropped = 0
         self._stop = threading.Event()
         self._untimed_logged = False
+        self.reopen_s = reopen_s
+        self.reopened = reopened
+        self._down = False
 
     def start(self) -> "AlsaPlayback":
         if self.proc is not None:
             return self
         self._stop.clear()
-        self.proc = subprocess.Popen(
+        self.proc = self._spawn()
+        threading.Thread(target=self._write, daemon=True, name="alsa-playback").start()
+        log.info("ALSA: playing to %s (%d Hz %s %d ch), %s", self.device, self.format.rate_hz,
+                 self.format.sample, self.format.channels,
+                 "timed by the network clock" if self.now_ns else "as it arrives")
+        return self
+
+    def _spawn(self) -> subprocess.Popen:
+        return subprocess.Popen(
             ["aplay", "-D", self.device, "-f", self.format.sample,
              "-r", str(self.format.rate_hz), "-c", str(self.format.channels),
              "--period-size", str(self.format.frames_per_datagram),
              "--buffer-size", str(self.format.frames_per_datagram * 4),
              "-t", "raw", "-"],
             stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        threading.Thread(target=self._write, daemon=True, name="alsa-playback").start()
-        log.info("ALSA: playing to %s (%d Hz %s %d ch), %s", self.device, self.format.rate_hz,
-                 self.format.sample, self.format.channels,
-                 "timed by the network clock" if self.now_ns else "as it arrives")
-        return self
 
     def write(self, block) -> None:
         """Queue one received block: ``block.device_ns`` is when, ``block.pcm`` what."""
@@ -441,9 +454,48 @@ class AlsaPlayback:
                 proc.stdin.write(pcm)
                 proc.stdin.flush()
             except (OSError, ValueError):
-                log.warning("ALSA: the player ended")
-                return
+                if not self.reopen_s:
+                    log.warning("ALSA: the player ended")
+                    return
+                proc = self._reopen()
+                if proc is None:
+                    return
+                continue
+            if self._down:
+                self._down = False
+                log.warning("ALSA: %s plays again", self.device)
+                if self.reopened is not None:
+                    self.reopened()
             self.played += 1
+
+    def _reopen(self):
+        """A new player once the old one has ended, or None when stopped
+        meanwhile. Said once per outage: a speaker that is off is retried for
+        as long as the stream lasts."""
+        if not self._down:
+            self._down = True
+            log.warning("ALSA: the player for %s ended; trying it again every %g s",
+                        self.device, self.reopen_s)
+        if self._stop.wait(self.reopen_s):
+            return None
+        # What was queued meanwhile is past its time.
+        while True:
+            try:
+                self.q.get_nowait()
+                self.dropped += 1
+            except queue.Empty:
+                break
+        try:
+            proc = self._spawn()
+        except OSError as e:
+            log.error("ALSA: aplay could not be started: %s", e)
+            return None
+        self.proc = proc
+        if self._stop.is_set():
+            # Stopped while it was started: nobody else will kill this one.
+            proc.kill()
+            return None
+        return proc
 
     def stop(self) -> None:
         self._stop.set()

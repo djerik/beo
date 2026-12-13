@@ -110,8 +110,11 @@ class MlBridge(facade.MlBackend):
     # ---- keep the machine distributing while anyone listens ----------------
     def _listeners_present(self) -> bool:
         """Anybody the sound on the bus is for: a listener, or the recognizer
-        while it listens to the machine by itself."""
+        while it listens to the machine by itself. Nobody while the product
+        listens to another: the machine plays that one's sound then."""
         out = getattr(facade, "_beolink_out", None)
+        if getattr(getattr(facade, "_beolink_in", None), "listening_to", None):
+            return False
         try:
             return bool(out is not None and (out.listeners() or
                                              getattr(getattr(out, "recognizer", None), "listening", False)))
@@ -253,6 +256,7 @@ class MlBridge(facade.MlBackend):
                 log.warning("N.MUSIC for %r: the machine asked for it", title)
                 if was_off:
                     facade.machine_switched_on()
+                self._own_discs_stopped()
                 return True
             # A machine that is on N.MUSIC already does not ask again, and one
             # that was switched off a moment ago does not hear the key yet.
@@ -265,12 +269,21 @@ class MlBridge(facade.MlBackend):
                 log.warning("N.MUSIC for %r: the machine is on it already", title)
                 self.source_center.active = N_MUSIC
                 self.source_center.announce(N_MUSIC)
+                self._own_discs_stopped()
                 return True
             log.warning("N.MUSIC for %r: no answer from the machine (attempt %d, it distributes %s)",
                         title, attempt, "?" if on is None else "%02x" % on)
             if self._stop.wait(2.0):
                 break
         return False
+
+    @staticmethod
+    def _own_discs_stopped() -> None:
+        """A machine on the network source plays none of its own discs. Left
+        as it was, a disc said to be playing before would be taken to play
+        again once the stream ends, and its sound asked for."""
+        if facade._active.get("source") is None and facade._active.get("state") in ("started", "paused"):
+            facade.apply_ml_state(state="stopped")
 
     def show_on_display(self, lines: list) -> None:
         """What plays from the machine's own discs, for its display, as a
@@ -300,14 +313,13 @@ class MlBridge(facade.MlBackend):
     def _standby_from_network_source(self) -> None:
         """Switch off a machine that is on N.MUSIC.
 
-        The standby that stops it on a source of its own only makes it let go
-        of N.RADIO here and leaves it on. What it obeys is the standby key
-        addressed to the source it is playing, as with the volume keys; it
-        answers by releasing both network sources.
+        The standby key addressed to N.MUSIC only makes it let go of N.RADIO
+        and leaves it on N.MUSIC, silent. The RELEASE that names no source,
+        the standby of its own sources, switches it off; it answers by
+        releasing both network sources.
         """
         self.source_center.active = None
-        self._key(Beo4.STANDBY, src=SRC_N_MUSIC)
-        log.info("standby key sent to the machine on N.MUSIC")
+        self._log_result(self.player.standby(), "standby from N.MUSIC")
 
     def _network_source_left(self, source: str) -> None:
         if source == N_MUSIC and self.on_network_source_left is not None:

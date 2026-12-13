@@ -150,6 +150,10 @@ class BeolinkIn:
         # our sources opens a session to us and asks for it with a Connect,
         # and that question is the source side's to answer.
         self.source = source
+        # Answered on every session, the ones we open to listen as well: a
+        # product we have listened to asks for our source on the session it
+        # still has with us.
+        self.role.first_handlers += [self._borrow, self._changed]
         self.server = Server(ident, self._serve)
         self.configuration = configuration.Mirror(ident, on_own_missing=self._entry_missing)
         self._enrolling = threading.Lock()
@@ -185,25 +189,25 @@ class BeolinkIn:
         """A session a product opened to us. Its first word says what it is:
         a source's ConnectRequest, which the listener role answers, or a
         borrower's Connect for one of our sources, which the source side
-        does. The borrower's handler goes first, so that its Connect is not
-        left for the listener role to decline."""
-        if self.source is not None:
-            def borrow(s, st):
-                xml = st.xml
-                if "<Connect" in xml and "<ConnectRequest" not in xml and st.type == "set":
-                    return self.source.accept(s, st)
-                return False
-            session.on(borrow)
-
-        def changed(s, st):
-            # The leader tells its subscribers of every change on a session
-            # it opens for that.
-            if st.xml.startswith("<message") and configuration.NS in st.xml:
-                self.configuration.changed()
-                return True
-            return False
-        session.on(changed)
+        does; the role puts the borrower's handler first."""
         self.role.serve(session)
+
+    def _borrow(self, session, st) -> bool:
+        """A borrower's Connect for one of our sources, for the source side,
+        so that it is not left for the listener role to decline."""
+        xml = st.xml
+        if (self.source is not None and "<Connect" in xml and "<ConnectRequest" not in xml
+                and st.type == "set"):
+            return self.source.accept(session, st)
+        return False
+
+    def _changed(self, session, st) -> bool:
+        """The leader tells its subscribers of every change on a session it
+        opens for that."""
+        if st.xml.startswith("<message") and configuration.NS in st.xml:
+            self.configuration.changed()
+            return True
+        return False
 
     def system_products(self) -> list:
         """Every product in the network's configuration, in the form the

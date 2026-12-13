@@ -51,7 +51,7 @@ def test_the_settings_say_what_the_file_says(tmp_path):
     assert shown["BEO_PRODUCT"]["value"] == "beolab-28"
     assert shown["BEO_PRODUCT"]["labels"]["beolab-28"] == "Beolab 28"
     assert shown["BEO_LISTEN"]["value"] is True, "addresses mean on"
-    assert shown["BEO_ENROL"]["value"] is False
+    assert shown["BEO_ENROL"]["value"] is True, "left empty, it follows listening"
     assert "BEO_FAITHFUL" not in shown
     assert shown["BEO_SPEAKER_DEVICE"] == {"key": "BEO_SPEAKER_DEVICE", "kind": "choice",
                                            "value": "", "choices": [""] + CARDS}
@@ -63,9 +63,9 @@ def test_only_what_changed_is_written_and_a_listen_list_survives_on(tmp_path, mo
     monkeypatch.setattr(admin, "sound_cards", lambda: CARDS)
     monkeypatch.setattr(admin, "product_types", lambda: {"beolab-8": "Beolab 8", "beolab-28": "Beolab 28"})
     assert admin.changes_for({"BEO_NAME": "Living Room", "BEO_LISTEN": True}, env) == {}
-    assert admin.changes_for({"BEO_LISTEN": False, "BEO_ENROL": True,
+    assert admin.changes_for({"BEO_LISTEN": False, "BEO_ENROL": False,
                               "BEO_SPEAKER_DEVICE": CARDS[0], "BEO_NAME": " Den "}, env) == {
-        "BEO_LISTEN": "off", "BEO_ENROL": "on", "BEO_SPEAKER_DEVICE": CARDS[0], "BEO_NAME": "Den"}
+        "BEO_LISTEN": "off", "BEO_ENROL": "off", "BEO_SPEAKER_DEVICE": CARDS[0], "BEO_NAME": "Den"}
 
 
 @pytest.mark.parametrize("wanted", [
@@ -128,3 +128,10 @@ def test_an_update_runs_outside_the_service_as_the_clones_owner(tmp_path, monkey
     assert admin.start_update("v1; rm -rf /", src="/x", run=lambda *a, **k: None) == "no such version"
     monkeypatch.setattr(admin, "_updating", lambda: True)
     assert admin.start_update("", src="/x", run=lambda *a, **k: None) == "an update is running"
+
+
+def test_enrolling_follows_listening_unless_it_says_otherwise():
+    assert admin.enrol_on("", "on") and admin.enrol_on("", "203.0.113.5")
+    assert not admin.enrol_on("", "") and not admin.enrol_on("", "off")
+    assert not admin.enrol_on("0", "on"), "a test instance stays out"
+    assert admin.enrol_on("1", "off")

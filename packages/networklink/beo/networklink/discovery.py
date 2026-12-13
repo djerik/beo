@@ -99,6 +99,9 @@ class PeerDirectory:
     def __init__(self, exclude_jid: str = ""):
         self.exclude_jid = exclude_jid.split("@")[0]
         self._found: Dict[str, dict] = {}
+        # Those that announce themselves as Mozart products. Kept apart from
+        # the entries, which go to the app as they are.
+        self._mozart: set = set()
         self._lock = threading.Lock()
         self._zc = None
         self._browsers: List[object] = []
@@ -143,6 +146,8 @@ class PeerDirectory:
                         d["friendlyName"] = props["name"]
                     if props.get("productType"):
                         d["productType"] = props["productType"]
+                    if type_.startswith("_bangolufsen."):
+                        directory._mozart.add(jid)
 
             add_service = update_service = _seen
 
@@ -154,6 +159,7 @@ class PeerDirectory:
                     for jid, d in list(directory._found.items()):
                         if name.startswith(jid):
                             directory._found.pop(jid, None)
+                            directory._mozart.discard(jid)
 
         self._zc = Zeroconf()
         for service in ("_beocore._tcp.local.", "_beoremote._tcp.local.",
@@ -180,6 +186,11 @@ class PeerDirectory:
         """
         with self._lock:
             return [dict(d) for d in self._found.values() if d.get("ipAddress")]
+
+    def is_mozart(self, jid: str) -> bool:
+        """Whether the product announces itself as a Mozart product."""
+        with self._lock:
+            return jid in self._mozart
 
 
 class Announcement:

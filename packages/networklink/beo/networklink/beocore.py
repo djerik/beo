@@ -328,7 +328,10 @@ class Session(threading.Thread):
                 return
 
         if typ in ("get", "set"):
-            log.info("<< unanswered %s: %s", typ, st[:200])
+            # Whole: what a product asked that nothing here answers is the one
+            # thing worth reading afterwards, and its point comes after the
+            # addresses at the head.
+            log.warning("<< unanswered %s, verbatim:\n%s", typ, st)
             if sid:
                 self.error(stanza)
 

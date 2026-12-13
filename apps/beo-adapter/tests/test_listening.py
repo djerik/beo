@@ -329,7 +329,22 @@ def test_a_borrowers_connect_goes_to_the_source_side_and_a_connectrequest_does_n
     assert side.asked == ["CD"]
     plain = BeolinkIn(IDENT, Catalog(STANDARD_SOURCES), machine=None)
     plain._serve(session := BorrowSession())
-    assert len(session.handlers) == 2
+    assert len(session.handlers) == 3
+    assert session.deliver(f"<iq id='3' type='set' from='{jid}'><Connect xmlns='beocore.player.1'>"
+                           "<sourceId>CD</sourceId></Connect></iq>")[0] is False, \
+        "without a source side there is nobody to give it to"
+
+
+def test_a_borrowers_connect_on_a_session_we_opened_to_listen_is_answered():
+    """A product we listened to asks for our source on the session we opened
+    to it, and still have."""
+    side = BorrowSide()
+    b = BeolinkIn(IDENT, Catalog(STANDARD_SOURCES), machine=None, source=side)
+    session = BorrowSession()
+    b.role.serve(session)                      # as the role serves a session it dials
+    session.deliver(f"<iq id='1' type='set' from='{session.peer_jid}'><Connect "
+                    "xmlns='beocore.player.1'><sourceId>CD</sourceId></Connect></iq>")
+    assert side.asked == ["CD"]
 
 
 def test_the_leaders_word_of_a_change_has_the_configuration_read_again():
@@ -340,7 +355,7 @@ def test_the_leaders_word_of_a_change_has_the_configuration_read_again():
     jid = session.peer_jid
     answers = session.deliver(f"<message to='x' from='{jid}'><body><_notification "
                               "xmlns='beocore.configuration.1'><Insert/></_notification></body></message>")
-    assert told == [1] and answers[0] is True
+    assert told == [1] and answers[:2] == [False, True], "the borrower's handler first, then this"
     session.deliver(f"<message to='x' from='{jid}'><body><_notification "
                     "xmlns='beocore.notifications.1'><VOLUME/></_notification></body></message>")
     assert told == [1]

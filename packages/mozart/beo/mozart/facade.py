@@ -15,9 +15,11 @@ Only run this on your own LAN against your own app.
 Requires: zeroconf
 """
 import argparse
+import datetime
 import json
 import logging
 import os
+import queue
 import re
 import socket
 import threading
@@ -1221,9 +1223,159 @@ def beozone_source(cd=None):
     }]
 
 
-def beozone_active_source():
+# ---- the notification stream other products and remotes follow ------------
+# A remote's join screen, another product's Link screen and a home controller
+# learn what a product plays from this stream: the source and who listens to
+# it, what plays, whether it plays, and the volume, each as it changes. The
+# forms are the ones a product of B&O's own sends (docs/app-protocol.md §10).
+NOTIFY_KEEPALIVE_S = 10
+
+# What the stream says when it says it plays: the app's words are not these.
+NOTIFY_STATES = {"started": "play", "paused": "pause", "stopped": "stop", "idle": "stop"}
+
+
+def _notify_now():
+    return datetime.datetime.now().isoformat(timespec="microseconds")
+
+
+def _notify_source():
+    """(source, state, kind of now-playing) for what the product plays, or
+    None when it plays nothing of its own."""
+    if _active["state"] not in ("started", "paused"):
+        return None
     jid = f"{TYPE_NUMBER}.{ITEM_NUMBER}.{SERIAL}@products.bang-olufsen.com"
-    return {"primary": f"CD{_active['cd']}:{jid}", "primaryJid": jid}
+    plain = plain_source(_active["source"])
+    if plain is None:
+        source = {"id": f"CD:{jid}", "friendlyName": "CD", "sourceType": {"type": "CD"},
+                  "category": "MUSIC"}
+        playing = "NOW_PLAYING_STORED_MUSIC"
+    else:
+        source = {"id": f"{plain.slot}:{jid}", "friendlyName": plain.slot,
+                  "sourceType": {"type": plain.slot}, "category": plain.slot}
+        playing = "NOW_PLAYING_NET_RADIO"
+    source.update(inUse=True, profile="", linkable=True,
+                  product={"jid": jid, "friendlyName": FRIENDLY})
+    return source, NOTIFY_STATES[_active["state"]], playing
+
+
+class BeoNotify:
+    """Everybody reading the notification stream, and what each was last
+    told, so that only what changed is sent."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._readers = []
+        self._told = {}
+        self._since = {}
+
+    def open(self):
+        """A new reader, and everything it has to know to begin with."""
+        q = queue.Queue(maxsize=256)
+        with self._lock:
+            self._readers.append(q)
+            now = self.state()
+            self._told = dict(now)
+        first = [now["source"], now["playing"], now["progress"], now["volume"],
+                 ("SOFTWARE_UPDATE_STATE", "device", {"state": "idle"})]
+        return q, first
+
+    def close(self, q):
+        with self._lock:
+            if q in self._readers:
+                self._readers.remove(q)
+
+    def changed(self, *_):
+        """Something may have changed: whatever has, every reader is told."""
+        with self._lock:
+            if not self._readers:
+                self._told = {}
+                return
+            now = self.state()
+            out = []
+            for key in ("source", "playing", "progress", "volume"):
+                if now[key] == self._told.get(key):
+                    continue
+                if key == "source" and self._same_source(now[key], self._told.get(key)):
+                    # The same source with listeners come or gone.
+                    exp = dict(now[key][2]["primaryExperience"])
+                    exp.pop("_capabilities", None)
+                    out.append(("SOURCE_EXPERIENCE_CHANGED", "source", {"primaryExperience": exp}))
+                else:
+                    out.append(now[key])
+            self._told = dict(now)
+            readers = list(self._readers)
+        for item in out:
+            for q in readers:
+                try:
+                    q.put_nowait(item)
+                except queue.Full:
+                    pass
+
+    @staticmethod
+    def _same_source(a, b):
+        try:
+            return a[2]["primary"] == b[2]["primary"]
+        except (TypeError, KeyError, IndexError):
+            return False
+
+    def state(self):
+        """What the stream would say now, by what it is about."""
+        jid = f"{TYPE_NUMBER}.{ITEM_NUMBER}.{SERIAL}@products.bang-olufsen.com"
+        volume = ("VOLUME", "renderer", {"speaker": {
+            "level": _volume["level"], "muted": _volume["muted"],
+            "range": {"minimum": 0, "maximum": _volume["maximum"]}}})
+        found = _notify_source()
+        if found is None:
+            self._since.clear()
+            return {"source": ("SOURCE", "source", {}),
+                    "playing": ("NOW_PLAYING_ENDED", "playing", {}),
+                    "progress": ("PROGRESS_INFORMATION", "playing", {"state": "stop"}),
+                    "volume": volume}
+        source, state, playing = found
+        since = self._since.setdefault(source["id"], _notify_now())
+        exp = {"source": source, "listener": list(_beolink_listeners) + [jid],
+               "lastUsed": since, "state": state,
+               "_capabilities": {"supportedNotifications": [
+                   {"type": t, "kind": k} for t, k in (
+                       ("SOURCE", "source"), ("SOURCE_EXPERIENCE_CHANGED", "source"),
+                       ("NOW_PLAYING_ENDED", "playing"), ("PROGRESS_INFORMATION", "playing"),
+                       (playing, "playing"))]}}
+        if playing == "NOW_PLAYING_STORED_MUSIC":
+            cd, track = _active["cd"], _active["track"]
+            item = f"cd{cd}-{track}"
+            heard = recognized(cd, track) or {}
+            images = ([{"url": heard["cover"], "size": "large", "mediatype": "image/jpeg"}]
+                      if heard.get("cover") else [])
+            now_playing = {"name": heard.get("title") or "Track %d" % track,
+                           "duration": TRACK_SECONDS, "trackId": item, "trackImage": images,
+                           "artist": heard.get("artist") or "", "artistImage": [],
+                           "album": heard.get("album") or f"CD {cd}", "albumImage": images,
+                           "playQueueItemId": item}
+            progress = {"state": state, "position": _active["progress"],
+                        "totalDuration": TRACK_SECONDS, "playQueueItemId": item}
+        else:
+            item = _active["source"].lower()
+            plain = plain_source(_active["source"])
+            now_playing = {"name": plain.name, "genre": "", "country": "", "languages": "",
+                           "image": [], "liveDescription": "", "stationId": item,
+                           "playQueueItemId": item}
+            progress = {"state": state, "position": 0, "playQueueItemId": item}
+        return {"source": ("SOURCE", "source",
+                           {"primary": source["id"], "primaryJid": jid, "primaryExperience": exp}),
+                "playing": (playing, "playing", now_playing),
+                "progress": ("PROGRESS_INFORMATION", "playing", progress),
+                "volume": volume}
+
+
+beonotify = BeoNotify()
+notifier.after_send.append(beonotify.changed)
+
+
+def notify_line(item):
+    """One notification as the stream carries it."""
+    kind_type, kind, data = item
+    return (json.dumps({"notification": {"timestamp": _notify_now(), "type": kind_type,
+                                         "kind": kind, "data": data}}) + "\r\n\r\n").encode()
 
 
 def _notify_listeners_changed():
@@ -1618,23 +1770,22 @@ class Handler(BaseHTTPRequestHandler):
             self._headers_buffer.append(CRLF)
             self.wfile.write(b"".join(self._headers_buffer))
             self._headers_buffer = []
+            q, first = beonotify.open()
             try:
-                first = {"notification": {
-                    "type": "SOURCE", "kind": "source",
-                    "data": beozone_active_source()}}
-                self.wfile.write((json.dumps(first) + "\r\n").encode())
+                for item in first:
+                    self.wfile.write(notify_line(item))
                 self.wfile.flush()
                 while True:
-                    time.sleep(5)
-                    ping = {"notification": {"type": "PROGRESS_INFORMATION",
-                                             "kind": "playing",
-                                             "data": {"state": _active["state"],
-                                                      "position":
-                                                          _active["progress"]}}}
-                    self.wfile.write((json.dumps(ping) + "\r\n").encode())
+                    try:
+                        self.wfile.write(notify_line(q.get(timeout=NOTIFY_KEEPALIVE_S)))
+                    except queue.Empty:
+                        # An empty line keeps the connection, as a product's own does.
+                        self.wfile.write(b"\r\n")
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError, OSError):
                 log.info("     -> notification stream closed")
+            finally:
+                beonotify.close(q)
             return
 
         if path == "/api/v1/content":

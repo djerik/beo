@@ -388,3 +388,56 @@ def test_the_recognizer_listening_by_itself_keeps_the_sound_on_the_bus(monkeypat
     assert br._listeners_present()
     Out.recognizer.listening = False
     assert not br._listeners_present()
+
+
+def test_nobody_keeps_the_machines_own_sound_on_the_bus_while_the_product_listens_to_another(monkeypatch):
+    class Recognizer:
+        listening = True
+
+    class Out:
+        recognizer = Recognizer()
+
+        def listeners(self):
+            return ["4545.1454530.00000002@products.bang-olufsen.com"]
+
+    class In:
+        listening_to = "2730.1200322.00000001@products.bang-olufsen.com"
+    monkeypatch.setattr(facade, "_beolink_out", Out())
+    monkeypatch.setattr(facade, "_beolink_in", In())
+    br = MlBridge(BS9000, transport=Fake(), source_center=False)
+    assert not br._listeners_present()
+    In.listening_to = None
+    assert br._listeners_present()
+
+
+def test_a_disc_said_to_play_is_stopped_once_the_machine_takes_the_network_source(monkeypatch):
+    class SourceCenter:
+        metadata = {}
+
+        def wake(self, source):
+            return True
+    br = MlBridge(BS9000, transport=Fake(), source_center=False)
+    br.source_center = SourceCenter()
+    monkeypatch.setattr(br.player, "distributed_source", lambda timeout=1.5: 0x7a)
+    facade.apply_ml_state(cd=1, track=3, state="started")
+    assert br.network_source_started("Radio")
+    assert facade._active["state"] == "stopped"
+
+
+def test_a_machine_on_the_network_source_is_switched_off_with_the_release_when_the_stream_ends(monkeypatch):
+    from concurrent.futures import Future
+
+    class SourceCenter:
+        active = "N.MUSIC"
+    br = MlBridge(BS9000, transport=Fake(), source_center=False)
+    br.source_center = SourceCenter()
+    asked = []
+
+    def standby():
+        asked.append("standby")
+        f = Future()
+        f.set_result(None)
+        return f
+    monkeypatch.setattr(br.player, "standby", standby)
+    br.network_source_stopped()
+    assert asked == ["standby"] and br.source_center.active is None

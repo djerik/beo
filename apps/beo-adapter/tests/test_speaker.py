@@ -4,7 +4,7 @@ import subprocess
 from types import SimpleNamespace
 
 from beo.mozart import facade
-from beo_adapter.speaker import Speaker, card_of, volume_control
+from beo_adapter.speaker import Speaker, card_of, mixer_of, volume_control
 
 # A card with a two-step analogue gain listed before its real level, a
 # control that is a volume without being a playback volume, and a capture.
@@ -96,3 +96,28 @@ def test_the_product_says_where_its_volume_stands_now_and_at_every_change(monkey
     finally:
         facade._volume.update(before)
     assert told == [(30, False), (34, False), (34, True)]
+
+
+BLUETOOTH = "bluealsa:DEV=00:11:22:33:44:55,PROFILE=a2dp"
+
+
+def test_a_bluetooth_speakers_mixer_is_reached_by_its_address():
+    assert mixer_of("plughw:CARD=Headphones,DEV=0") == ["-c", "Headphones"]
+    assert mixer_of(BLUETOOTH) == ["-D", "bluealsa:DEV=00:11:22:33:44:55"]
+    assert mixer_of("bluealsa") == ["-D", "bluealsa"]
+
+
+def test_a_bluetooth_speaker_is_set_on_its_own_volume():
+    mixer = Mixer("Simple mixer control 'Speaker A2DP',0\n"
+                  "  Capabilities: pvolume pswitch\n"
+                  "  Limits: Playback 0 - 127\n")
+    s = Speaker(BLUETOOTH, 100, run=mixer)
+    s.volume(50, False)
+    assert mixer.calls[1] == ["amixer", "-q", "-M", "-D", "bluealsa:DEV=00:11:22:33:44:55",
+                              "sset", "Speaker A2DP", "50%"]
+
+
+def test_a_bluetooth_speaker_is_heard_later_than_a_card():
+    assert Speaker("hw:1,0", 100).latency_ms == Speaker.LATENCY_MS
+    assert Speaker(BLUETOOTH, 100).latency_ms == Speaker.BLUETOOTH_LATENCY_MS
+    assert Speaker(BLUETOOTH, 100, latency_ms=180).latency_ms == 180

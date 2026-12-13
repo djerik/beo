@@ -139,8 +139,9 @@ def settings(env: Optional[Dict[str, str]] = None, *, cards: Optional[List[str]]
          "choices": list(types) if product in types else [product] + list(types),
          "labels": dict(types)},
         {"key": "BEO_BEOLINK", "kind": "bool", "value": said_on(env.get("BEO_BEOLINK"))},
-        {"key": "BEO_LISTEN", "kind": "bool", "value": _listen_on(env.get("BEO_LISTEN", ""))},
-        {"key": "BEO_ENROL", "kind": "bool", "value": said_on(env.get("BEO_ENROL"))},
+        {"key": "BEO_LISTEN", "kind": "bool", "value": listen_on(env.get("BEO_LISTEN", ""))},
+        {"key": "BEO_ENROL", "kind": "bool",
+         "value": enrol_on(env.get("BEO_ENROL", ""), env.get("BEO_LISTEN", ""))},
         {"key": "BEO_SPEAKER_DEVICE", "kind": "choice", "value": speaker,
          "choices": [""] + (cards if not speaker or speaker in cards else [speaker] + cards)},
         {"key": "BEO_LOG_LEVEL", "kind": "choice",
@@ -148,10 +149,17 @@ def settings(env: Optional[Dict[str, str]] = None, *, cards: Optional[List[str]]
     ]
 
 
-def _listen_on(value: str) -> bool:
+def listen_on(value: str) -> bool:
     """BEO_LISTEN is on, or the addresses of products to hold a session to."""
     v = value.strip().lower()
     return bool(v) and v not in ("0", "off", "no", "false")
+
+
+def enrol_on(enrol: str, listen: str) -> bool:
+    """BEO_ENROL as it says; left empty, it follows BEO_LISTEN, since no source
+    plays to a product that is not in the configuration."""
+    v = str(enrol or "").strip().lower()
+    return said_on(v) if v else listen_on(listen)
 
 
 def changes_for(wanted: Dict[str, object], env: Optional[Dict[str, str]] = None) -> Dict[str, str]:

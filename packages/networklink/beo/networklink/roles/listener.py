@@ -27,7 +27,7 @@ import logging
 import re
 import threading
 import time
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, List, Optional
 
 from ..beocore import IdCounter, Session, Stanza, tag
 from ..fps import AudioFormat, FORMAT_44100, FpsReceiver
@@ -84,6 +84,7 @@ class ListenerRole:
         self.on_stopped = on_stopped
         self.on_refused = on_refused
         self.on_notification = on_notification
+        self.first_handlers: List[Callable] = []
         # Where the audio goes: an object with write(block), set by whoever
         # has something to play it on. With none the stream is only counted.
         self.sink = None
@@ -94,7 +95,12 @@ class ListenerRole:
 
     # ------------------------------------------------------------- public
     def serve(self, session) -> None:
-        """Answer as a listener on this session, whoever opened it."""
+        """Answer as a listener on this session, whoever opened it, after
+        ``first_handlers``: what else the product answers on every session,
+        those it opens as well as those opened to it, since another product
+        asks on whichever session it already has."""
+        for handler in self.first_handlers:
+            session.on(handler)
         session.on(self._handle)
 
     def dial(self, ip: str, jid: str = "") -> Optional[Session]:

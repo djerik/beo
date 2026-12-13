@@ -145,12 +145,11 @@ brackets, and Enter accepts it.
 It ends with `Done.` and a line saying the jack plays from the next start.
 Before restarting, do the next step.
 
-**Let other products find it.** A product plays only to the products on a
-list that all your Bang & Olufsen products share. This adds the Pi to that
-list. It adds one entry and changes no other, but it is a change to your
-other products, which is why the installer does not do it for you:
+**Other products find it by themselves.** A product plays only to the
+products on a list that all your Bang & Olufsen products share. A Pi that
+listens adds itself to that list when it starts, as B&O's own products do:
+one entry, its own, and no other changed. Restart it:
 
-    sudo sed -i 's/^BEO_ENROL=.*/BEO_ENROL=1/' /etc/beo/product.env
     sudo reboot
 
 Go to [In the app](#in-the-app).
@@ -184,10 +183,10 @@ up like one out of its box. Follow the app through the setup.
 ## Going further: the house's music on the music system
 
 Experimental, and an addition to setup A. What another product plays comes
-out of the music system. It is off after installing, and takes two settings.
-The second is the shared list described under setup B:
+out of the music system. It is off after installing; turning it on also puts
+the Pi on the shared list described under setup B:
 
-    sudo sed -i 's/^BEO_LISTEN=.*/BEO_LISTEN=on/; s/^BEO_ENROL=.*/BEO_ENROL=1/' /etc/beo/product.env
+    sudo sed -i 's/^BEO_LISTEN=.*/BEO_LISTEN=on/' /etc/beo/product.env
     sudo systemctl restart beo-adapter
 
 Do it while nothing is playing: the restart stops the music.
