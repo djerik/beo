@@ -5,6 +5,57 @@ the application share one version.
 
 ## Unreleased
 
+## 0.4.0 — 2026-12-13
+
+### Added
+
+- **A Beoremote One works the product.** Paired with the Pi over Bluetooth,
+  which the installer does, its buttons do what they do on a speaker of
+  B&O's own: volume and mute, play and pause, the next and previous track,
+  the digits for a disc and a track, MUSIC to switch on, MUSIC held to join
+  what plays elsewhere, and standby. Its display lists nothing of ours yet.
+  A remote pairs with the Pi; its keys have not yet been seen to arrive.
+- **A Bluetooth speaker as the product's own output.** `BEO_SPEAKER_DEVICE`
+  takes a speaker paired through BlueALSA, and the installer offers to pair
+  one. It plays in step with the other rooms by writing ahead of time,
+  `BEO_SPEAKER_LATENCY_MS` sets by how much, and a speaker that is switched
+  off is found again when it comes back. Not yet tried on a speaker.
+
+### Fixed
+
+- **The machine stays on what it was joined to.** A machine woken to play
+  another product's source told of its own disc as it came on, and the
+  product took the disc to be playing and asked for its sound, which moved
+  the machine off the stream. Nothing of the machine's own is asked for now
+  while the product listens to another.
+- **Leaving a group switches the machine off.** The standby key the machine
+  was sent only made it let go of one network source, and it stayed on,
+  silent. It is now switched off as for its own sources, and a disc that
+  played before the join does not start again.
+- **Remotes and other products see the product play.** A remote's join
+  screen, another product's Link screen and a home controller learn what a
+  product plays from its notification stream, and ours said which source it
+  had only once, when they connected, in a form they could not match to the
+  source, and then nothing but a progress count in the app's words. The
+  stream now says what a product's own says: the source and who listens to
+  it, what plays, whether it plays, and the volume, each as it changes.
+- **A Mozart product brought in to play along now plays.** The app never
+  expands to a Mozart product: it asks the product to join, and the product
+  calls the source itself. We called it the way one product calls another,
+  and it could answer that it had joined and play nothing. A product that
+  announces itself as a Mozart product is now asked to join, through its own
+  API, when it is brought in by *Play on*, at switch-on or from the app; one
+  that has no such join is called as before.
+
+### Changed
+
+- **A product that listens adds itself to the network.** Sources play only
+  to products in the configuration all the products share, so `BEO_ENROL`
+  now follows `BEO_LISTEN` when it is left empty, as new installs write it.
+  `BEO_ENROL=0` keeps a listening product out, as on a test instance. An
+  existing `/etc/beo/product.env` is not rewritten, so a `BEO_ENROL=0` there
+  stays as it is.
+
 ## 0.3.0 — 2026-12-12
 
 ### Added
