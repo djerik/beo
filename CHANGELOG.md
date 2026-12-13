@@ -5,6 +5,20 @@ the application share one version.
 
 ## Unreleased
 
+## 0.4.1 — 2026-12-13
+
+### Fixed
+
+- **A speaker that chooses the CD a second time gets sound.** A speaker
+  that left keeps its connection open and can ask again on it; it was given
+  the stream of the time before, which no longer carried anything.
+- **The sound card is opened again when it gives up.** A card that takes
+  its clock from its input can stop recording when the machine is not yet
+  playing; the recording now starts again, and the log says why it stopped.
+- **Deploying no longer removes the Pi's git clone.** The deploy script
+  cleared away everything it did not bring, the clone's history included,
+  and the Update tab had nothing to update from afterwards.
+
 ## 0.4.0 — 2026-12-13
 
 ### Added
