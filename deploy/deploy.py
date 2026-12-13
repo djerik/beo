@@ -72,14 +72,16 @@ def prune_cmd() -> str:
 
     Whatever is under REMOTE and not in the bundle goes, compiled caches
     included, so the Pi never runs a module the repository has dropped. The
-    service runs as root and owns the caches it writes, hence sudo.
+    service runs as root and owns the caches it writes, hence sudo. A clone's
+    .git is left: the bundle never carries it, and the product updates itself
+    through it.
     """
     return (
         'cd %(remote)s && sort -u > /tmp/beo-want && '
-        'sudo find . -mindepth 1 \\( -type f -o -type l \\) | sed "s|^\\./||" | sort > /tmp/beo-have && '
+        'sudo find . -mindepth 1 -path ./.git -prune -o \\( -type f -o -type l \\) -print | sed "s|^\\./||" | sort > /tmp/beo-have && '
         'comm -23 /tmp/beo-have /tmp/beo-want > /tmp/beo-stale && '
         'tr "\\n" "\\0" < /tmp/beo-stale | sudo xargs -0 -r rm -f && '
-        'sudo find . -mindepth 1 -type d -empty -delete && '
+        'sudo find . -mindepth 1 -type d -empty -not -path ./.git -not -path "./.git/*" -delete && '
         'echo "removed $(wc -l < /tmp/beo-stale) stale file(s)" && ls'
         % {"remote": REMOTE})
 

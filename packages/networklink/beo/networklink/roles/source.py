@@ -430,6 +430,14 @@ class SourceRole:
         # 1) The receiver reports its FPS endpoint. Start the audio BEFORE the
         #    reply — a source sends before it acks.
         if "<Connect" in xml and "<ConnectRequest" not in xml and typ == "set":
+            # A listener that left keeps its session open and may connect
+            # again on it. That is a new listener: its stream needs audio of
+            # its own and an experience to report, so the Connect goes on to
+            # whoever takes on a listener instead of the one that left.
+            with self._lock:
+                gone = lis.disconnected.is_set() and self._listeners.get(lis.jid) is not lis
+            if gone:
+                return False
             info = st.tag("connectionInfo") or ""
             host = info.replace("FPS://", "").strip()
             log.warning("<< the listener's own Connect, verbatim:\n%s", xml[:2000])
@@ -460,7 +468,7 @@ class SourceRole:
         if "<_notification-subscribe" in xml and typ == "set":
             kinds = re.findall(r"<item>(\w+)</item>", st.tag("includeKindFilter") or "")
             log.warning("<< _notification-subscribe kind=%s — answering with FullStatus", kinds)
-            exp = self.experience
+            exp = self.offered()
             session.result(st, StatusBuilder.subscribe_reply(
                 StatusBuilder.full_status(self.ident, exp, self.volume_provider())))
             return True

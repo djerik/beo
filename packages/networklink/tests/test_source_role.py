@@ -367,6 +367,39 @@ def test_a_second_connect_for_another_source_switches_the_experience_and_restart
     assert role.experience.source.key == "linein" and len(switched) == 1
 
 
+def test_a_listener_that_left_and_connects_again_on_its_session_is_taken_on_afresh():
+    """The session outlives the listener's Disconnect. A Connect on it later
+    is a new listener, with audio of its own, so the handler of the one that
+    left lets it pass; the experience it is told of is never missing."""
+    log = []
+    replies = {"50910": "<iq type='result'><FullStatus/></iq>",
+               "50911": "<GetVolume><volume>13</volume></GetVolume>",
+               "50912": "<GetVolumeMuted><muted>0</muted></GetVolumeMuted>",
+               "50913": "<range><minimum>0</minimum><maximum>90</maximum></range>"}
+    role, session = make_role(log, replies)
+    settled = threading.Event()
+    role.on_listener_joined = lambda p: settled.set()
+    first = role.adopt(PEER, session, Audio(), SOURCES["beoradio"])
+    assert role._handle(first, connect_stanza())
+    assert settled.wait(5)
+    bye = Stanza(f"<iq id='160' type='set' from='{PEER.jid}'><Disconnect xmlns='beocore.player.1'>"
+                 "<connectionId>1</connectionId></Disconnect></iq>")
+    assert role._handle(first, bye)
+    assert role.listeners() == [] and role.experience is None
+
+    assert role._handle(first, connect_stanza()) is False
+    second = role.adopt(PEER, session, Audio(), SOURCES["beoradio"])
+    assert second is not first and role.listeners() == [PEER]
+    assert session.handlers[0] is not session.handlers[1]
+    assert role._handle(second, connect_stanza()) is True
+    log.clear()
+    subscribe = Stanza(f"<iq id='161' type='set' from='{PEER.jid}'><_notification-subscribe "
+                       "xmlns='beocore.notification.1'><includeKindFilter><item>source</item>"
+                       "</includeKindFilter></_notification-subscribe></iq>")
+    assert role._handle(first, subscribe)
+    assert log[-1][0] == "result" and "FullStatus" in log[-1][2]
+
+
 def test_a_key_sent_through_the_tunnel_reaches_the_owner_and_its_release_does_not():
     import base64
     log = []

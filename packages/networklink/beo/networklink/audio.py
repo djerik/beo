@@ -97,6 +97,8 @@ class AlsaCapture:
     natively, so nothing is resampled.
     """
 
+    RESTART_S = 1.0
+
     def __init__(self, device: str = "hw:0,0", fmt: AudioFormat = FORMAT_44100, depth: int = 64):
         self.device = device
         self.format = fmt
@@ -108,12 +110,25 @@ class AlsaCapture:
         self.blocks = 0
         self.dropped = 0
         self._stop = threading.Event()
+        self._running = False
+        self._lock = threading.Lock()
 
     def start(self) -> "AlsaCapture":
-        if self.proc is not None:
-            return self
-        self._stop.clear()
-        self.proc = subprocess.Popen(
+        with self._lock:
+            if self._running:
+                return self
+            self._running = True
+            self._stop = stop = threading.Event()
+            self.blocks = 0
+            self.dropped = 0
+            self.proc = self._spawn()
+        threading.Thread(target=self._read, args=(stop,), daemon=True, name="alsa-capture").start()
+        log.info("ALSA: capturing from %s (%d Hz %s %d ch)", self.device,
+                 self.format.rate_hz, self.format.sample, self.format.channels)
+        return self
+
+    def _spawn(self):
+        proc = subprocess.Popen(
             ["arecord", "-D", self.device, "-f", self.format.sample,
              "-r", str(self.format.rate_hz), "-c", str(self.format.channels),
              # One datagram per period, four periods of buffer. Left to itself
@@ -122,33 +137,71 @@ class AlsaCapture:
              # one datagram per interval.
              "--period-size", str(self.format.frames_per_datagram),
              "--buffer-size", str(self.format.frames_per_datagram * 4),
-             "-t", "raw", "-"],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        threading.Thread(target=self._read, daemon=True, name="alsa-capture").start()
-        log.info("ALSA: capturing from %s (%d Hz %s %d ch)", self.device,
-                 self.format.rate_hz, self.format.sample, self.format.channels)
-        return self
+             "-t", "raw", "-q", "-"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        # Read all along, so that arecord never blocks on a full pipe; the
+        # last line is what it said when it gave up.
+        proc.last_words = ""
+        proc.drainer = threading.Thread(target=self._drain, args=(proc,), daemon=True,
+                                        name="alsa-capture-stderr")
+        proc.drainer.start()
+        return proc
 
-    def _read(self) -> None:
+    @staticmethod
+    def _drain(proc) -> None:
+        for line in proc.stderr:
+            text = line.decode(errors="replace").strip()
+            if text:
+                proc.last_words = text
+
+    def _read(self, stop: threading.Event) -> None:
         payload = self.format.payload_bytes
-        proc = self.proc
-        while not self._stop.is_set():
-            buf = proc.stdout.read(payload)
-            if not buf or len(buf) < payload:
-                log.warning("ALSA: the stream ended")
+        ended = 0
+        while not stop.is_set():
+            proc = self.proc
+            if proc is None:
                 return
-            self.blocks += 1
+            buf = proc.stdout.read(payload)
+            if buf and len(buf) == payload:
+                ended = 0
+                self._queue(buf)
+                continue
+            if stop.is_set():
+                return
+            # arecord gave up by itself: a card whose clock comes from its
+            # input can refuse to run while nothing plays into it. A capture
+            # that stays down would starve every listener for the rest of the
+            # session, so it is started again until it is stopped.
             try:
+                proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            proc.drainer.join(timeout=0.5)
+            ended += 1
+            # Once a minute while it keeps failing, not once a second.
+            (log.warning if ended % 60 == 1 else log.debug)(
+                "ALSA: the stream ended (%s) — starting it again",
+                proc.last_words or "arecord exit %s" % proc.returncode)
+            if stop.wait(self.RESTART_S):
+                return
+            with self._lock:
+                if stop.is_set():
+                    return
+                self.proc = self._spawn()
+
+    def _queue(self, buf: bytes) -> None:
+        self.blocks += 1
+        try:
+            self.q.put_nowait(buf)
+        except queue.Full:
+            # Dropping the oldest keeps latency bounded. Dropping the newest
+            # would make the stream drift further behind for every hiccup.
+            try:
+                self.q.get_nowait()
+                self.dropped += 1
                 self.q.put_nowait(buf)
-            except queue.Full:
-                # Dropping the oldest keeps latency bounded. Dropping the newest
-                # would make the stream drift further behind for every hiccup.
-                try:
-                    self.q.get_nowait()
-                    self.dropped += 1
-                    self.q.put_nowait(buf)
-                except queue.Empty:
-                    pass
+            except queue.Empty:
+                pass
 
     def read_block(self) -> Optional[bytes]:
         try:
@@ -157,9 +210,11 @@ class AlsaCapture:
             return None            # FpsSender substitutes silence
 
     def stop(self) -> None:
-        self._stop.set()
-        proc = self.proc
-        self.proc = None
+        with self._lock:
+            self._stop.set()
+            self._running = False
+            proc = self.proc
+            self.proc = None
         if proc is None:
             return
         # Wait for arecord to be gone before returning. The card is clocked by

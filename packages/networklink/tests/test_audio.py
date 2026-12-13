@@ -249,3 +249,46 @@ def test_without_reopen_a_player_that_ends_is_left():
     time.sleep(0.05)
     assert p.played == 0 and not p._down
     p.stop()
+
+
+class _Arecord:
+    """A recorder that gives ``blocks`` payloads and then gives up, saying why."""
+
+    def __init__(self, payload, blocks, why):
+        import io
+        self.stdout = io.BytesIO(b"\x01" * payload * blocks)
+        self.stderr = io.BytesIO(why)
+        self.returncode = 1
+        self.pid = 0
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+    def terminate(self):
+        pass
+
+    kill = terminate
+
+
+def test_a_capture_that_ends_by_itself_starts_again(monkeypatch, caplog):
+    import subprocess
+    from beo.networklink import audio
+    from beo.networklink.fps import FORMAT_44100
+    payload = FORMAT_44100.payload_bytes
+    spawned = []
+
+    def popen(args, **kw):
+        spawned.append(args)
+        if len(spawned) == 1:
+            return _Arecord(payload, 0, b"arecord: pcm_read:2178: read error: Input/output error\n")
+        return _Arecord(payload, 3, b"")
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    capture = audio.AlsaCapture("hw:test", FORMAT_44100)
+    capture.RESTART_S = 0.01
+    with caplog.at_level("WARNING", logger="beo.networklink.audio"):
+        capture.start()
+        blocks = [capture.q.get(timeout=2) for _ in range(3)]
+    capture.stop()
+    assert len(spawned) >= 2 and all(len(b) == payload for b in blocks)
+    assert "Input/output error" in caplog.text
