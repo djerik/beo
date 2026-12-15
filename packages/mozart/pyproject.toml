@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "beo-mozart"
-version = "0.4.1"
+version = "0.4.2"
 description = "Be a Mozart product to the Bang & Olufsen app: api/v1, WebSocket notifications, mDNS"
 readme = "README.md"
 requires-python = ">=3.9"

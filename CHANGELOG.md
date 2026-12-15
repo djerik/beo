@@ -5,6 +5,37 @@ the application share one version.
 
 ## Unreleased
 
+## 0.4.2 — 2026-12-16
+
+### Added
+
+- **A Beoremote One takes the product.** The product offers the remote the
+  Bluetooth service it looks for on a product of B&O's own, so the remote
+  lists it by name and sends it its keys. Pair and remove remotes from the
+  product's page or from the app. Picking CD or radio in the remote's list
+  switches the product to it.
+
+### Changed
+
+- The installer no longer pairs a remote; the page and the app do. It sets
+  the connection timing the remote expects from a product.
+- A pairing keeps trying until the remote answers, and leaves a remote that
+  is paired already alone.
+
+### Fixed
+
+- **Speakers joined to the CD show the track.** A joined speaker was told
+  of the disc as a radio station, so a remote showed no track number or
+  title; it is now told of a track with its title, artist, album and cover.
+- **Choosing the CD on a joined speaker wakes the machine.** A speaker that
+  asks again on the connection it has open, as one does when the system was
+  off, now brings the machine on as a first ask does.
+- **The product no longer runs out of threads.** Each look for the shared
+  setup's leader left a thread behind; after a day or two the product could
+  no longer join other rooms.
+- **P+ and P- go the right way.** They were swapped; P+ and the up arrow now
+  go to the next track or station, P- and the down arrow to the previous.
+
 ## 0.4.1 — 2026-12-13
 
 ### Fixed
