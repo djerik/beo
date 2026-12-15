@@ -304,12 +304,17 @@ def find_leader(seconds: float = 8.0) -> Optional[Tuple[str, str]]:
             pass
 
     zc = Zeroconf()
+    browser = None
     try:
-        ServiceBrowser(zc, SERVICE, Listener())
+        browser = ServiceBrowser(zc, SERVICE, Listener())
         deadline = time.time() + seconds
         while not found and time.time() < deadline:
             time.sleep(0.2)
     finally:
+        # The browser's thread outlives the Zeroconf unless it is cancelled,
+        # and one is left behind at every look.
+        if browser is not None:
+            browser.cancel()
         zc.close()
     return found[0] if found else None
 

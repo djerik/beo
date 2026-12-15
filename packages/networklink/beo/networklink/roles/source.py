@@ -24,14 +24,14 @@ import re
 import socket
 import threading
 import time
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Union
 
 from ..beocore import IdCounter, Session, Stanza
 from ..discovery import Peer
 from ..fps import FpsClock, FpsSender, PORT, SESSION_FIELD, STREAM_START_NS
 from beo.product.identity import ProductIdentity
 from ..sources import (Catalog, Experience, NowPlaying, Requests, SourceDescriptor,
-                       StatusBuilder, Volume)
+                       StatusBuilder, StoredMusic, Volume)
 
 log = logging.getLogger("beo.networklink.roles.source")
 
@@ -74,7 +74,7 @@ class SourceRole:
                  fps_port: int = PORT, stream_start_ns: int = STREAM_START_NS,
                  session_field: bytes = SESSION_FIELD,
                  volume_provider: Optional[Callable[[], Volume]] = None,
-                 now_playing: Optional[NowPlaying] = None,
+                 now_playing: Optional[Union[NowPlaying, StoredMusic]] = None,
                  resolve_fps_host: bool = True,
                  progress_interval: float = 1.0,
                  xmpp_port: int = 5222,
@@ -84,7 +84,7 @@ class SourceRole:
                  on_listener_joined: Optional[Callable[[Peer], None]] = None,
                  on_listener_left: Optional[Callable[[Peer], None]] = None,
                  on_renderer_volume: Optional[Callable[[Peer, Volume], None]] = None,
-                 on_source_switched: Optional[Callable[[SourceDescriptor], None]] = None,
+                 on_source_asked: Optional[Callable[[SourceDescriptor], None]] = None,
                  on_key: Optional[Callable[[int], None]] = None,
                  experience_provider: Optional[Callable[[], Optional[Experience]]] = None,
                  goodbye_wait: float = 3.0):
@@ -112,8 +112,10 @@ class SourceRole:
         self.on_listener_left = on_listener_left
         self.on_renderer_volume = on_renderer_volume
         # Told when a listener's Connect named another of our sources and the
-        # experience followed it: whoever owns the machine brings it there.
-        self.on_source_switched = on_source_switched
+        # experience followed it, or when a listener connects again to the
+        # source it had, as one does after the machine went to standby:
+        # whoever owns the machine brings it there.
+        self.on_source_asked = on_source_asked
         # Told the code of a transport key a listener sent through the tunnel.
         self.on_key = on_key
         # What plays with no listener yet: a product asked what it has to
@@ -343,7 +345,7 @@ class SourceRole:
                 else:
                     lis.fps.unmute()
 
-    def set_now_playing(self, np: NowPlaying) -> None:
+    def set_now_playing(self, np: Union[NowPlaying, StoredMusic]) -> None:
         self.now_playing = np
         exp = self.experience
         if exp is None:
@@ -444,6 +446,7 @@ class SourceRole:
             log.warning("<< Connect: sourceId=%s connectionInfo=%s", st.tag("sourceId"), info)
             # A listener that connects again, to another of our sources or the
             # same, gets one stream, not a second beside the first.
+            again = lis.connection_id > 0
             self._stop_fps(lis)
             switched = self._switch_to(st.tag("sourceId") or "")
             self._start_fps(lis, host)
@@ -459,8 +462,8 @@ class SourceRole:
                         self.push_opening(lis)
                     except Exception as e:
                         log.warning("could not announce the new source: %s", e)
-                if self.on_source_switched:
-                    self.on_source_switched(switched)
+            if self.on_source_asked and (switched is not None or again):
+                self.on_source_asked(switched or self.experience.source)
             return True
 
         # 2) The receiver wants to know what the source plays. Answer with a
@@ -601,8 +604,9 @@ class SourceRole:
                                                           state, listeners))
 
     def push_now_playing(self, lis: Listener) -> None:
-        """NOW_PLAYING_NET_RADIO — only a radio source sends it."""
-        if self.experience.source.key != "beoradio":
+        """What is playing: a track for a disc, a station only for the radio."""
+        exp = self.experience
+        if not isinstance(exp.now_playing, StoredMusic) and exp.source.key != "beoradio":
             return
         lis.session.push(StatusBuilder.now_playing(self.experience))
 
@@ -620,10 +624,10 @@ class SourceRole:
         All within the same second and ONLY after its FullStatus has been sent:
 
             SOURCE_EXPERIENCE_CHANGED   the whole source, listener = [the listener, us]
-            NOW_PLAYING_NET_RADIO
+            NOW_PLAYING_...             the track or the station
             PROGRESS_INFORMATION        preparing, position 0
             PROGRESS_INFORMATION        play,      position 0
-            NOW_PLAYING_NET_RADIO       again
+            NOW_PLAYING_...             again
             PROGRESS_INFORMATION        play, 1 — and then every second
 
         The source restarts its stream at join (same in FullStatus), and the

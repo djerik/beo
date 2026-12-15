@@ -235,6 +235,8 @@ class WebStream:
         self.on_machine: Optional[Callable[[], object]] = None
         # BeolinkIn, where the product can listen to another.
         self.listening = None
+        # remote_service.AppApi, for pairing and forgetting a Beoremote One.
+        self.remotes = None
         self.urlopen = urllib.request.urlopen
         # A product's volume by its address, and when it was asked.
         self._volumes: Dict[str, Tuple[float, Optional[dict]]] = {}
@@ -656,6 +658,18 @@ class WebStream:
                     return _send(request, 400, "text/plain", b"")
                 code = self.set_source_volume(wanted.get("level"), wanted.get("muted"))
                 return _send(request, code, "application/json", b"{}")
+            if name == "remotes/pair" and self.remotes is not None:
+                started = self.remotes.pairing.start(done=self.remotes._done)
+                return _send(request, 200 if started else 409, "application/json", b"{}")
+            if name == "remotes/forget" and self.remotes is not None:
+                try:
+                    address = json.loads(getattr(request, "body", b"") or b"{}").get("address")
+                except (ValueError, AttributeError):
+                    address = None
+                if not isinstance(address, str) or not self.remotes.pairing.forget(address):
+                    return _send(request, 404, "text/plain", b"")
+                self.remotes.changed()
+                return _send(request, 200, "application/json", b"{}")
             if name.startswith("source/"):
                 code = self.command_source(name[len("source/"):])
                 return _send(request, code, "application/json", b"{}")
@@ -679,6 +693,12 @@ class WebStream:
             if not ip:
                 return _send(request, 404, "text/plain", b"")
             return _send(request, 200, "application/json", json.dumps(self.volume_of(ip)).encode())
+        if name == "remotes":
+            if self.remotes is None:
+                return _send(request, 404, "text/plain", b"")
+            pairing = self.remotes.pairing
+            body = {"items": pairing.remotes(), "state": pairing.state}
+            return _send(request, 200, "application/json", json.dumps(body).encode())
         if name == "sources":
             from beo.mozart import facade
             return _send(request, 200, "application/json",

@@ -16,7 +16,7 @@ from .beocore import IdCounter, Session, Stanza
 from .fps import (AudioFormat, FpsReceiver, FpsSender, MonotonicClock, OffsetPtpClock,
                   build_header, build_marker, FORMAT_44100, RATE_HZ)
 from .audio import AlsaCapture, Fanout, Silence, ToneSource
-from .discovery import Advertiser, AvahiAdvertiser, Browser, Peer, advertiser
+from .discovery import Advertiser, AvahiAdvertiser, Peer, advertiser
 from .roles import SourceRole
 
 __all__ = [
@@ -27,6 +27,6 @@ __all__ = [
     "AudioFormat", "FpsReceiver", "FpsSender", "MonotonicClock", "OffsetPtpClock",
     "build_header", "build_marker", "FORMAT_44100", "RATE_HZ",
     "AlsaCapture", "Fanout", "Silence", "ToneSource",
-    "Advertiser", "AvahiAdvertiser", "advertiser", "Browser", "Peer",
+    "Advertiser", "AvahiAdvertiser", "advertiser", "Peer",
     "SourceRole",
 ]

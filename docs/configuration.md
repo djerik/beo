@@ -162,8 +162,11 @@ The Pi's Bluetooth and its WiFi share one radio, and a speaker played over it
 can stutter while the Pi is on 2.4 GHz WiFi. A cable, or 5 GHz, avoids it.
 
 A Beoremote One BT paired with the Pi works the product as it works a
-speaker of B&O's own. The installer pairs one: hold Back and Home on the
-remote until it says *Open for pairing*, and answer yes. Its buttons:
+speaker of B&O's own. Pair one from the product's page (Settings, *Pair a
+remote*) or from the app (the product's remote controls), and on the remote
+choose LIST, SETTINGS, PAIRING, PAIR within the two minutes it is looked for. The
+remote then lists the product under its name. Both the page and the app can
+remove it again. Its buttons:
 
 | Button | What it does |
 |---|---|
@@ -175,10 +178,12 @@ remote until it says *Open for pairing*, and answer yes. Its buttons:
 | MUSIC held for a second | joins what another product plays |
 | Power | standby |
 
-The remote's own display is not filled in: what it lists is told to it by a
-product in a way not known here. The installer tells the system to leave a
-keyboard's power key alone, since the remote's would otherwise switch the Pi
-off. `BEO_REMOTE=off` makes the service leave the remote alone.
+A remote takes a product only when the product offers it a Bluetooth
+service of its own, which tells the remote what the product is and which
+sources it has; the service needs D-Bus for Python (`python3-dbus`,
+`python3-gi`). The installer tells the system to leave a keyboard's power key
+alone, since the remote's would otherwise switch the Pi off. `BEO_REMOTE=off`
+makes the service leave remotes alone.
 
 The product has a page of its own at `http://<product>.local/web/`, on the
 port the app uses. It controls the product the way the app does, and plays

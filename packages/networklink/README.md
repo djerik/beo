@@ -24,7 +24,7 @@ the product's records are to go through an Avahi daemon, which is where one runs
 | `beo.networklink.audio` | `AudioSource` protocol, `ToneSource`, `Silence`, `Fanout` (counts the blocks it drops for a slow subscriber), `AlsaCapture` (arecord), `AlsaPlayback` (aplay, each received block at its network time) | reader threads; one writer thread |
 | `beo.networklink.configuration` | the configuration a network of products shares: build a product's entry, find the leader, read the document, add the entry if it is missing or send it again when it no longer says what we write | blocking; one session per request |
 | `beo.networklink.nsdk` | `NsdkClient` (port 80 getData/setData/stream/fetch_logs), `FpsdLog` (parse a listener's fpsd log, estimate the PTP offset, `health()` for how its last minutes of listening went; `python -m beo.networklink.nsdk <ip>` prints it) | blocking urllib |
-| `beo.networklink.discovery` | `Peer`, `Browser`, `PeerDirectory`, `Advertiser` (the four mDNS records through zeroconf, TTL 120/4500), `AvahiAdvertiser` (the same through the machine's Avahi daemon, which writes the jid as the one name label the products ask for), `advertiser()` (picks Avahi where a daemon answers) | zeroconf's own threads; Avahi's daemon |
+| `beo.networklink.discovery` | `Peer`, `PeerDirectory`, `Advertiser` (the four mDNS records through zeroconf, TTL 120/4500), `AvahiAdvertiser` (the same through the machine's Avahi daemon, which writes the jid as the one name label the products ask for), `advertiser()` (picks Avahi where a daemon answers) | zeroconf's own threads; Avahi's daemon |
 
 `ProductIdentity` (jid, name, MAC, type/item/serial, host) lives in
 `beo.product.identity` and is re-exported here.

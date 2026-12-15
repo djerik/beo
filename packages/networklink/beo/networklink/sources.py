@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import datetime
 from dataclasses import dataclass, field, replace
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple, Union
 from xml.sax.saxutils import escape
 
 from beo.product.identity import ProductIdentity
@@ -172,6 +172,22 @@ class NowPlaying:
     station_id: str = ""
 
 
+@dataclass(frozen=True)
+class StoredMusic:
+    """Content of NOW_PLAYING_STORED_MUSIC: a track, as off a disc. A
+    listener drops a station's item for a disc and shows nothing; this one it
+    shows. The fields are those of the notification, in its order; a
+    listener cannot read the item when one of them is missing."""
+    name: str = ""
+    duration: int = 0
+    track_id: str = ""
+    artist: str = ""
+    album: str = ""
+    image_url: str = ""
+    genre: str = ""
+    original_source: str = ""
+
+
 @dataclass
 class Experience:
     """A source that is playing: source + lastUsed + state + listeners.
@@ -184,7 +200,7 @@ class Experience:
     state: str = "preparing"                     # preparing | play | pause | stop
     started_at: Optional[str] = None
     listeners: List[str] = field(default_factory=list)
-    now_playing: Optional[NowPlaying] = None
+    now_playing: Optional[Union[NowPlaying, StoredMusic]] = None
 
     def touch_started_at(self) -> str:
         if self.started_at is None:
@@ -360,9 +376,31 @@ class StatusBuilder:
                 f"<friendlyName>{_x(ident.name)}</friendlyName></product></source>")
 
     @staticmethod
+    def now_playing_type(exp: Experience) -> str:
+        """The now-playing item the experience is told by: a track or a station."""
+        if isinstance(exp.now_playing, StoredMusic):
+            return "NOW_PLAYING_STORED_MUSIC"
+        return "NOW_PLAYING_NET_RADIO"
+
+    @staticmethod
     def now_playing_data(exp: Experience) -> str:
-        """Content of NOW_PLAYING_NET_RADIO — the same in push and in FullStatus."""
+        """Content of the now-playing item — the same in push and in FullStatus."""
         r = exp.now_playing or NowPlaying()
+        if isinstance(r, StoredMusic):
+            image = (f"<item><url>{_x(r.image_url)}</url><size>large</size>"
+                     "<mediatype>image/jpeg</mediatype></item>" if r.image_url else "")
+            return (f"<name>{_x(r.name)}</name>"
+                    f"<duration>{r.duration}</duration>"
+                    f"<trackId>{_x(r.track_id)}</trackId>"
+                    f"<trackImage>{image}</trackImage>"
+                    f"<artist>{_x(r.artist)}</artist>"
+                    "<artistImage></artistImage>"
+                    f"<album>{_x(r.album)}</album>"
+                    f"<albumImage>{image}</albumImage>"
+                    f"<genre>{_x(r.genre)}</genre>"
+                    f"<originalSource>{_x(r.original_source)}</originalSource>"
+                    f"<playQueueId>{exp.source.key}</playQueueId>"
+                    f"<playQueueItemId>{exp.source.key}</playQueueItemId>")
         return (f"<name>{_x(r.name)}</name>"
                 f"<genre>{_x(r.genre)}</genre>"
                 f"<country>{_x(r.country)}</country>"
@@ -381,7 +419,7 @@ class StatusBuilder:
         Five items in this order:
 
             SOURCE                 the whole experience + 7 capabilities
-            NOW_PLAYING_NET_RADIO  what is playing
+            NOW_PLAYING_...        what is playing: a track or a station
             PROGRESS_INFORMATION   state, playQueueItemId
             VOLUME                 speaker: level, muted, range
             SOFTWARE_UPDATE_STATE  idle
@@ -414,10 +452,10 @@ class StatusBuilder:
             "<item><type>NOW_PLAYING_ENDED</type><kind>playing</kind></item>"
             "<item><type>STREAMING_STATUS</type><kind>streaming</kind></item>"
             "<item><type>PROGRESS_INFORMATION</type><kind>playing</kind></item>"
-            "<item><type>NOW_PLAYING_NET_RADIO</type><kind>playing</kind></item>"
+            f"<item><type>{StatusBuilder.now_playing_type(exp)}</type><kind>playing</kind></item>"
             "</supportedNotifications></_capabilities>"
             "</primaryExperience></data></item>"
-            "<item><type>NOW_PLAYING_NET_RADIO</type><kind>playing</kind><data>"
+            f"<item><type>{StatusBuilder.now_playing_type(exp)}</type><kind>playing</kind><data>"
             f"{StatusBuilder.now_playing_data(exp)}</data></item>"
             # PROGRESS in FullStatus is "preparing" WITHOUT position, even
             # when the source has played for seconds before the listener
@@ -467,8 +505,9 @@ class StatusBuilder:
 
     @staticmethod
     def now_playing(exp: Experience) -> str:
-        """NOW_PLAYING_NET_RADIO — the notification a radio source sends."""
-        return ("<NOTIFICATION><type>NOW_PLAYING_NET_RADIO</type>"
+        """What is playing: NOW_PLAYING_STORED_MUSIC for a track,
+        NOW_PLAYING_NET_RADIO for a station."""
+        return (f"<NOTIFICATION><type>{StatusBuilder.now_playing_type(exp)}</type>"
                 "<kind>playing</kind><data>"
                 f"{StatusBuilder.now_playing_data(exp)}"
                 "</data></NOTIFICATION>")

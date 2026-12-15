@@ -1,4 +1,4 @@
-"""mDNS: find the products (Browser) and be one (Advertiser, AvahiAdvertiser).
+"""mDNS: find the products (PeerDirectory) and be one (Advertiser, AvahiAdvertiser).
 
 ``advertiser()`` picks the publisher: the machine's Avahi daemon where one
 runs, since it writes the jid as the one name label every peer asks for, and
@@ -32,49 +32,6 @@ class Peer:
     name: str = ""
     host: str = ""
     product_type: str = ""
-
-
-class Browser:
-    """Find ASE products: ``_beocore`` gives jid -> ip, ``_beoremote`` gives
-    name, productType and host."""
-
-    def peers(self, seconds: float = 6) -> List[Peer]:
-        from zeroconf import Zeroconf, ServiceBrowser, ServiceListener
-        found: Dict[str, dict] = {}
-
-        class L(ServiceListener):
-            def _s(self, z, t, n):
-                try:
-                    i = z.get_service_info(t, n, timeout=2500)
-                except Exception:
-                    return
-                if not (i and i.parsed_addresses()):
-                    return
-                props = {k.decode() if isinstance(k, bytes) else k:
-                         (v.decode() if isinstance(v, bytes) else v)
-                         for k, v in (i.properties or {}).items()}
-                jid = props.get("jid") or n
-                d = found.setdefault(jid, {"jid": jid})
-                d["ip"] = i.parsed_addresses()[0]
-                if t.startswith("_beoremote"):
-                    d["name"] = props.get("name") or ""
-                    d["product_type"] = props.get("productType") or ""
-                    d["mac"] = props.get("mac") or ""
-                d.setdefault("name", props.get("name") or "")
-                d["host"] = (i.server or "").rstrip(".")
-
-            add_service = update_service = _s
-
-            def remove_service(self, *a):
-                pass
-
-        z = Zeroconf()
-        ServiceBrowser(z, "_beocore._tcp.local.", L())
-        ServiceBrowser(z, "_beoremote._tcp.local.", L())
-        time.sleep(seconds)
-        z.close()
-        return [Peer(d["jid"], d["ip"], d.get("name", ""), d.get("host", ""),
-                     d.get("product_type", "")) for d in found.values()]
 
 
 class PeerDirectory:
@@ -169,6 +126,13 @@ class PeerDirectory:
         return self
 
     def close(self) -> None:
+        # A browser runs a thread of its own that closing the Zeroconf leaves
+        # waiting for ever; it ends when it is cancelled.
+        for browser in self._browsers:
+            try:
+                browser.cancel()
+            except Exception:                           # noqa: BLE001
+                pass
         if self._zc is not None:
             try:
                 self._zc.close()
@@ -492,5 +456,5 @@ def own_ip(toward: str = "203.0.113.1") -> str:
         p.close()
 
 
-__all__ = ["Peer", "Browser", "Announcement", "Advertiser", "AvahiAdvertiser",
+__all__ = ["Peer", "Announcement", "Advertiser", "AvahiAdvertiser",
            "advertiser", "CAPS_VER", "own_ip"]

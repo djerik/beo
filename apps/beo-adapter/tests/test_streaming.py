@@ -9,7 +9,7 @@ import pytest
 from beo.mozart import facade
 from beo_adapter.streaming import BeolinkOut
 from beo.networklink.fps import MonotonicClock
-from beo.networklink.sources import SOURCES
+from beo.networklink.sources import SOURCES, StoredMusic
 
 OWN = "3150.1454530.99000100@products.bang-olufsen.com"
 SPEAKER = {"jid": "2730.1200322.99000002@products.bang-olufsen.com",
@@ -82,18 +82,18 @@ def test_listener_gone_from_mdns_can_still_be_removed(out, directory):
     assert out.remove(SPEAKER["jid"]) is True
 
 
-def test_listeners_are_told_our_disc_and_track_not_a_radio_station(out, monkeypatch):
-    """The role's default now-playing is a radio station; without an
-    override every listener describes our CD as that station."""
+def test_listeners_are_told_the_disc_s_track_as_a_track(out, monkeypatch):
+    """A listener drops a station's item for a disc and shows nothing; a
+    track it shows, in the words the product's own notifications use."""
     monkeypatch.setattr(facade, "_active", {"cd": 2, "track": 5, "progress": 0, "state": "started"})
     out.progress()
     np = out.role.now_playing
-    assert np.name == "Synthetic 9000"
-    assert np.live_description == "CD 2 · track 5"
-    assert np.station_id == "" and np.image_url == "" and np.genre == ""
+    assert isinstance(np, StoredMusic)
+    assert (np.name, np.album, np.track_id, np.duration) == ("Track 5", "CD 2", "cd2-5",
+                                                             facade.TRACK_SECONDS)
     facade._active["track"] = 6
     out.progress()
-    assert out.role.now_playing.live_description == "CD 2 · track 6"
+    assert out.role.now_playing.name == "Track 6"
 
 
 # ------------------------------------------- the app hears what really happened

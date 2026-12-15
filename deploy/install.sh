@@ -55,6 +55,9 @@ python3 -c "import zeroconf" 2>/dev/null || missing="$missing python3-zeroconf"
 # Other products are told of this one through the Avahi daemon, which
 # writes the product's jid as the one name label they ask for.
 python3 -c "import dbus" 2>/dev/null || missing="$missing python3-dbus"
+# A Beoremote One is offered the product's service through BlueZ's D-Bus
+# interface, run from a GLib main loop.
+python3 -c "from gi.repository import GLib" 2>/dev/null || missing="$missing python3-gi"
 # The product's page sends its sound to a browser through ffmpeg.
 command -v ffmpeg >/dev/null 2>&1 || missing="$missing ffmpeg"
 if [ -n "$missing" ]; then
@@ -617,48 +620,27 @@ if [ "$BT" = "1" ]; then
     printf '[Login]\nHandlePowerKey=ignore\n' | sudo tee /etc/systemd/logind.conf.d/beo-remote.conf >/dev/null
     sudo systemctl kill -s HUP systemd-logind 2>/dev/null || true
   fi
-  paired="$(sudo bluetoothctl devices Paired 2>/dev/null | grep BEORC | head -1)"
-  [ -n "$paired" ] || paired="$(sudo bluetoothctl paired-devices 2>/dev/null | grep BEORC | head -1)"
+  # BlueZ connects with a supervision timeout too short for the remote, and
+  # the connection is lost before pairing begins; these are the parameters the
+  # remote's own products connect to it with.
+  conf=/etc/bluetooth/main.conf
+  if [ -f "$conf" ] && ! grep -q '^LEConnectionSupervisionTimeout=1000$' "$conf"; then
+    sudo sed -i -e 's/^#\?LEMinConnectionInterval=.*/LEMinConnectionInterval=14/' \
+      -e 's/^#\?LEMaxConnectionInterval=.*/LEMaxConnectionInterval=24/' \
+      -e 's/^#\?LEConnectionLatency=.*/LEConnectionLatency=50/' \
+      -e 's/^#\?LEConnectionSupervisionTimeout=.*/LEConnectionSupervisionTimeout=1000/' "$conf"
+    if grep -q '^LEConnectionSupervisionTimeout=1000$' "$conf"; then
+      sudo systemctl restart bluetooth
+      echo "   BlueZ connects to a remote as its own products do"
+    else
+      echo "   $conf has no [Controller] connection parameters; pairing a remote may fail"
+    fi
+  fi
+  paired="$(sudo bluetoothctl paired-devices 2>/dev/null | grep BEORC | head -1)"
   if [ -n "$paired" ]; then
     echo "   paired: ${paired#Device }"
-  elif [ "$(ask "   pair a Beoremote One? (y/n)" n)" = "y" ]; then
-    sudo bluetoothctl power on >/dev/null 2>&1 || true
-    echo "   on the remote: hold Back and Home until it says Open for pairing;"
-    echo "   looking for it for 30 s"
-    sudo bluetoothctl --timeout 30 scan on >/dev/null 2>&1 || true
-    mac="$(sudo bluetoothctl devices | sed -n 's/^Device \([0-9A-Fa-f:]\{17\}\) BEORC.*/\1/p' | head -1)"
-    if [ -z "$mac" ]; then
-      echo "   no Beoremote One was seen; run this again with the remote open for pairing"
-    else
-      # BlueZ connects with a supervision timeout too short for the remote
-      # to answer in, and the connection is lost before pairing begins. The
-      # parameters BlueZ keeps for a device are the ones it connects with.
-      adapter="$(ls /var/lib/bluetooth 2>/dev/null | head -1)"
-      if [ -n "$adapter" ]; then
-        dir="/var/lib/bluetooth/$adapter/$mac"
-        sudo mkdir -p "$dir"
-        sudo test -f "$dir/info" || printf '[General]\nName=BEORC\nAddressType=public\n' | sudo tee "$dir/info" >/dev/null
-        if ! sudo grep -q '^\[ConnectionParameters\]' "$dir/info"; then
-          printf '\n[ConnectionParameters]\nMinInterval=12\nMaxInterval=24\nLatency=0\nTimeout=500\n' | sudo tee -a "$dir/info" >/dev/null
-        fi
-        sudo chmod 600 "$dir/info"
-        sudo systemctl restart bluetooth
-        sleep 2
-        sudo bluetoothctl power on >/dev/null 2>&1 || true
-        sudo bluetoothctl --timeout 8 scan on >/dev/null 2>&1 || true
-      fi
-      # Trusted, so that it connects again by itself each time it wakes.
-      sudo bluetoothctl --timeout 20 pair "$mac" >/dev/null 2>&1 || true
-      sudo bluetoothctl trust "$mac" >/dev/null 2>&1 || true
-      sudo bluetoothctl --timeout 10 connect "$mac" >/dev/null 2>&1 || true
-      if sudo bluetoothctl info "$mac" | grep -q "Paired: yes"; then
-        echo "   paired with $mac"
-      else
-        echo "   $mac did not pair; run this again with the remote open for pairing"
-      fi
-    fi
   else
-    echo "   none paired; run this again to pair one"
+    echo "   pair one from the product's page (Settings) or from the app"
   fi
 else
   echo "   no Bluetooth on this machine"

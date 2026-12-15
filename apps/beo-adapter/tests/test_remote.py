@@ -108,6 +108,14 @@ def test_the_digits_and_the_centre_button_are_the_machines_own_remotes():
     assert f.done == [("key", rm.GO), ("key", 1), ("key", 2)]
 
 
+def test_p_plus_and_the_up_arrow_go_on_and_p_minus_and_the_down_arrow_go_back():
+    f = Facade()
+    r = Remote(f)
+    for code in (402, 103, 403, 108):     # P+, up, P-, down as the kernel numbers them
+        r.key(code, PRESS)
+    assert f.done == ["skip", "skip", "prev", "prev"]
+
+
 def test_the_power_button_is_standby():
     f = Facade()
     Remote(f).key(KEY_POWER, PRESS)

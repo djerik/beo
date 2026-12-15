@@ -24,14 +24,14 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Dict, Iterable, List, Optional
+from typing import Dict, Iterable, List, Optional, Union
 
 from beo.networklink.audio import AlsaCapture, Fanout, ToneSource
 from beo.networklink.discovery import Peer
 from beo.networklink.fps import AudioFormat, OffsetPtpClock, MonotonicClock, RATE_HZ
 from beo.product.identity import ProductIdentity
 from beo.networklink.sources import (Catalog, Experience, NowPlaying, SOURCES, STANDARD_SOURCES,
-                                     SourceDescriptor, Volume)
+                                     SourceDescriptor, StoredMusic, Volume)
 from beo.networklink.roles.source import SourceRole
 
 log = logging.getLogger("beo-adapter.streaming")
@@ -111,7 +111,7 @@ class BeolinkOut:
                                on_listener_joined=self._joined,
                                on_listener_left=self._left,
                                experience_provider=self._playing_now,
-                               on_source_switched=lambda src: self._bring_machine(src.key),
+                               on_source_asked=lambda src: self._bring_machine(src.key),
                                on_key=facade.listener_key)
         self._lock = threading.Lock()
         self._pending: Dict[str, threading.Thread] = {}
@@ -400,26 +400,22 @@ class BeolinkOut:
                           shazam=shazam, store=Store(CACHE_PATH),
                           request_audio=facade.request_ml_audio).start()
 
-    def _now_playing(self) -> NowPlaying:
-        """Our own words for the now-playing item: the product's name and the
-        disc and track the facade shows. No genre, image or station id — the
-        shape stays the one the listeners know, the radio content does not."""
+    def _now_playing(self) -> Union[NowPlaying, StoredMusic]:
+        """What the listeners are told plays: a disc's track as a track, with
+        the words the product's own notifications use, and any other source
+        of the machine by its name, as a station."""
         from beo.mozart import facade
         cd, track = facade._active.get("cd"), facade._active.get("track")
         plain = facade.plain_source(facade._active.get("source"))
-        heard = facade.recognized(cd, track) if plain is None else None
-        image = ""
         if plain is not None:
-            text = plain.name
-        elif heard:
-            text = " – ".join(x for x in (heard.get("artist"), heard.get("title")) if x)
-            image = heard.get("cover") or ""
-        else:
-            text = "CD %s · track %s" % (cd, track) if cd and track else "CD"
-        return NowPlaying(name=self.name, genre="", country="", languages="",
-                          image_url=image, image_size="large" if image else "",
-                          image_mediatype="image/jpeg" if image else "",
-                          live_description=text, station_id="")
+            return NowPlaying(name=self.name, live_description=plain.name)
+        heard = facade.recognized(cd, track) or {}
+        return StoredMusic(name=heard.get("title") or ("Track %d" % track if track else ""),
+                           duration=facade.TRACK_SECONDS,
+                           track_id="cd%s-%s" % (cd, track) if cd and track else "",
+                           artist=heard.get("artist") or "",
+                           album=heard.get("album") or ("CD %s" % cd if cd else ""),
+                           image_url=heard.get("cover") or "")
 
     def progress(self) -> None:
         """Called by the facade's ticker. PROGRESS itself is pushed by the role

@@ -207,6 +207,12 @@ table.diag td:first-child { color: var(--muted); width: 38%; padding-right: 10px
   <label class="field" data-t="displayScroll">Text wider than the display</label>
   <div class="seg" id="displayScroll"><button data-v="off" data-t="scrollOff">Still</button><button data-v="slow" data-t="scrollSlow">Slow</button><button data-v="normal" data-t="scrollNormal">Normal</button><button data-v="fast" data-t="scrollFast">Fast</button></div>
 </section>
+<section id="remotes-section" hidden>
+  <h2 data-t="remotes">Beoremote One</h2>
+  <div id="remotes-list"></div>
+  <button class="wide" id="remote-pair" data-t="remotePair">Pair a remote</button>
+  <p class="sub" id="remote-hint"></p>
+</section>
 <section>
   <h2 data-t="soundOut">Sound</h2>
   <label class="field" for="s_speaker" data-t="speaker">Own output, beside the machine</label>
@@ -284,6 +290,12 @@ const TEXT = {
     playOn: "Play on other products", playOnHint: "A ticked product plays along every time this one is switched on.",
     auto: "Auto", playOnBtn: "Play on", starting: "Starting…", stop: "Stop",
     mute: "Mute", unmute: "Unmute",
+    remotes: "Beoremote One", remotePair: "Pair a remote", remoteForget: "Remove",
+    remoteNone: "No remote is paired.", remoteConnected: "Connected", remoteAway: "Not connected",
+    remoteSearching: "On the remote: LIST, SETTINGS, PAIRING, PAIR. Looking for it for two minutes…",
+    remotePairing: "Found; pairing…", remotePaired: "Paired. Choose this product in the remote's LIST.",
+    remoteFailed: "No remote was paired. Open the remote for pairing and try again.",
+    remoteBattery: "battery %s %",
     settings: "Settings", recognition: "Recognise the music", on: "On", off: "Off",
     recOn: "Title, artist and album are found from the sound; short snippets are sent to Shazam.",
     recListening: "Listening to the disc that plays now.",
@@ -330,6 +342,12 @@ const TEXT = {
     playOn: "Spil på andre produkter", playOnHint: "Et afkrydset produkt spiller med, hver gang denne tændes.",
     auto: "Auto", playOnBtn: "Spil på", starting: "Starter…", stop: "Stop",
     mute: "Lyd fra", unmute: "Lyd til",
+    remotes: "Beoremote One", remotePair: "Par en fjernbetjening", remoteForget: "Fjern",
+    remoteNone: "Ingen fjernbetjening er parret.", remoteConnected: "Forbundet", remoteAway: "Ikke forbundet",
+    remoteSearching: "På fjernbetjeningen: LIST, SETTINGS, PAIRING, PAIR. Leder efter den i to minutter…",
+    remotePairing: "Fundet; parrer…", remotePaired: "Parret. Vælg dette produkt i fjernbetjeningens LIST.",
+    remoteFailed: "Ingen fjernbetjening blev parret. Sæt den i parringstilstand og prøv igen.",
+    remoteBattery: "batteri %s %",
     settings: "Indstillinger", recognition: "Genkend musikken", on: "Til", off: "Fra",
     recOn: "Titel, kunstner og album findes ud fra lyden; korte uddrag sendes til Shazam.",
     recListening: "Lytter til den disk, der spiller nu.",
@@ -380,7 +398,7 @@ const s = { state: "idle", power: "on", meta: null, vol: null, peers: [], discs:
             // against the state.
             listeners: [], playOn: [], expanding: null,
             playing: null, sourceState: "", sourceVol: null, progress: 0, sources: [],
-            recognition: null,
+            recognition: null, remotes: null,
             display: null,
             // The volume of each speaker that plays along, asked of the speaker.
             peerVol: {} };
@@ -559,6 +577,36 @@ function renderDisplay() {
   document.querySelectorAll("#displayScroll button").forEach(b => b.classList.toggle("on", b.dataset.v === d.scroll));
   $("display-hint").textContent = d.text === "place" ? T.displayPlaceHint : T.displayFullHint;
 }
+async function loadRemotes() {
+  const r = await fetch("remotes").then(r => r.ok ? r.json() : null).catch(() => null);
+  s.remotes = r; renderRemotes();
+}
+function renderRemotes() {
+  const r = s.remotes;
+  $("remotes-section").hidden = !r;
+  if (!r) return;
+  const list = $("remotes-list");
+  list.textContent = "";
+  if (!r.items.length) {
+    const p = document.createElement("p"); p.className = "sub"; p.textContent = T.remoteNone;
+    list.appendChild(p);
+  }
+  r.items.forEach(item => {
+    const row = document.createElement("div"); row.className = "switch";
+    const text = document.createElement("span"); text.className = "grow";
+    const state = (item.connected ? T.remoteConnected : T.remoteAway)
+      + (item.batteryLevel ? ", " + T.remoteBattery.replace("%s", item.batteryLevel) : "");
+    text.textContent = "Beoremote One · " + item.address + " · " + state;
+    const b = document.createElement("button"); b.textContent = T.remoteForget;
+    b.onclick = () => post("remotes/forget", { address: item.address }).then(loadRemotes);
+    row.appendChild(text); row.appendChild(b); list.appendChild(row);
+  });
+  const busy = r.state === "searching" || r.state === "pairing";
+  $("remote-pair").disabled = busy;
+  $("remote-hint").textContent = { searching: T.remoteSearching, pairing: T.remotePairing,
+    paired: T.remotePaired, failed: T.remoteFailed }[r.state] || "";
+}
+$("remote-pair").onclick = () => post("remotes/pair").then(loadRemotes);
 function renderSettings() {
   renderDisplay();
   const r = s.recognition;
@@ -877,7 +925,7 @@ function show(v) {
   VIEWS.forEach(x => { $("v-" + x).hidden = x !== v; });
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.v === v));
   history.replaceState(null, "", v === "now" ? location.pathname : "#" + v);
-  if (v === "settings") loadSettings();
+  if (v === "settings") { loadSettings(); loadRemotes(); }
   if (v === "update") loadUpdate();
   if (v === "support") loadSupport();
   window.scrollTo(0, 0);
@@ -885,7 +933,7 @@ function show(v) {
 document.querySelectorAll("#tabs button").forEach(b => { b.onclick = () => show(b.dataset.v); });
 // What is shown on a tab that is open is asked for again: it changes without a word.
 setInterval(() => {
-  if (view === "settings") recognition();
+  if (view === "settings") { recognition(); loadRemotes(); }
   if (view === "support") loadSupport();
   if (view === "update" && updating) loadUpdate();
 }, 5000);

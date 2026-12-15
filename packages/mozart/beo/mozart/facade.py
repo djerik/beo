@@ -321,7 +321,7 @@ def ml_select_source(slot):
     switch off. Silent no-op without a machine."""
     if _ml is None:
         return False
-    if _active["source"] == slot and _active["state"] == "play":
+    if _active["source"] == slot and _active["state"] == "started":
         log.info("     -> ML: already playing %s", slot)
         return False
     try:
@@ -1517,6 +1517,54 @@ def source_choices():
     return items
 
 
+def trigger_content(uri):
+    """A disc chosen by its content uri, which ends in the disc's number;
+    False when there is no such disc."""
+    disc = uri.rsplit("/", 1)[-1]
+    if not disc.isdigit() or not 1 <= int(disc) <= CD_COUNT:
+        log.warning("     -> unknown content uri %r", uri)
+        return False
+    choose_disc(int(disc), uri)
+    return True
+
+
+def activate_source(source_id):
+    """A source chosen by id, as the app, the page and a remote choose one.
+    Two kinds of id arrive: a content uri ending in the disc number, or a
+    menu item's id, the discs' own among them (docs/app-protocol.md §5).
+    False when the id is none of ours."""
+    disc = source_id.rsplit("/", 1)[-1]
+    if disc.isdigit():
+        return trigger_content(source_id)
+
+    plain = next((s for s in PROFILE.plain_sources if s.item_id == source_id), None)
+    if plain is not None:
+        log.info("     -> source %s selected", plain.name)
+        if _ml is not None:
+            threading.Thread(target=_ml.select_source, args=(plain.slot,), daemon=True).start()
+        apply_ml_source(plain.slot, from_machine=False)
+        return True
+
+    if source_id == REMOTE_CA_ID:
+        # The Classics Adapter source itself: resume whatever disc is loaded.
+        # The machine may be off, on another source of its own or on a
+        # network source, so it is told; on a disc that is playing the
+        # key changes nothing.
+        _active["source"] = None
+        ml_wake()
+        _active["state"] = "started"
+        log.info("     -> source CD selected, continuing on CD %d track %d",
+                 _active["cd"], _active["track"])
+        notifier.send("WebSocketEventSourceChange",
+                      mozart_source(active_content_uri(),
+                                    f"CD {_active['cd']}", "classicsAdapter"))
+        announce_track()
+        return True
+
+    log.warning("     -> unknown source id %s", source_id)
+    return False
+
+
 # Static GET responses. Field types follow the app's DTOs exactly; a wrong type
 # is as fatal as a missing field (docs/app-protocol.md §4).
 GET_ROUTES = {
@@ -2047,57 +2095,17 @@ class Handler(BaseHTTPRequestHandler):
         """POST api/v1/playback/command/{play|pause|stop|skip|prev}"""
         return self._send({}, playback_command(command))
 
-    def _announce_track(self):
-        announce_track()
-
     def _trigger_content(self, uri):
         """POST api/v1/content/{uri}/trigger: how the app selects a disc.
 
         Not playback/sources/active/{id}; see docs/app-protocol.md §5.
         """
-        disc = uri.rsplit("/", 1)[-1]
-        if not disc.isdigit() or not 1 <= int(disc) <= CD_COUNT:
-            log.warning("     -> unknown content uri %r", uri)
-            return self._send({}, 404)
-        choose_disc(int(disc), uri)
-        return self._send({}, 200)
+        return self._send({}, 200 if trigger_content(uri) else 404)
 
     def _activate(self, source_id):
-        """POST api/v1/playback/sources/active/{id}: two different ids arrive.
-
-        A content URI ending in the disc number, or the remote menu item's
-        GUID when "CD" itself is picked (docs/app-protocol.md §5).
-        """
-        disc = source_id.rsplit("/", 1)[-1]
-        if disc.isdigit():
-            return self._trigger_content(source_id)
-
-        plain = next((s for s in PROFILE.plain_sources if s.item_id == source_id), None)
-        if plain is not None:
-            log.info("     -> source %s selected", plain.name)
-            if _ml is not None:
-                threading.Thread(target=_ml.select_source, args=(plain.slot,), daemon=True).start()
-            apply_ml_source(plain.slot, from_machine=False)
-            return self._send({}, 200)
-
-        if source_id == REMOTE_CA_ID:
-            # The Classics Adapter source itself: resume whatever disc is loaded.
-            # The machine may be off, on another source of its own or on a
-            # network source, so it is told; on a disc that is playing the
-            # key changes nothing.
-            _active["source"] = None
-            ml_wake()
-            _active["state"] = "started"
-            log.info("     -> source CD selected, continuing on CD %d track %d",
-                     _active["cd"], _active["track"])
-            notifier.send("WebSocketEventSourceChange",
-                          mozart_source(active_content_uri(),
-                                        f"CD {_active['cd']}", "classicsAdapter"))
-            self._announce_track()
-            return self._send({}, 200)
-
-        log.warning("     -> unknown source id %s", source_id)
-        return self._send({}, 200)
+        """POST api/v1/playback/sources/active/{id}."""
+        found = activate_source(source_id)
+        return self._send({}, 200 if found or not source_id.rsplit("/", 1)[-1].isdigit() else 404)
 
     def do_PUT(self):
         self._write_like("PUT ")

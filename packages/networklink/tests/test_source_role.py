@@ -335,7 +335,7 @@ def test_a_listener_that_dialled_us_is_adopted_and_settled_after_its_connect():
     assert role.experience.listeners == [PEER.jid]
 
 
-def test_a_second_connect_for_another_source_switches_the_experience_and_restarts_one_stream():
+def test_a_second_connect_switches_the_experience_restarts_one_stream_and_asks_for_the_machine():
     log = []
     replies = {"50910": "<iq type='result'><FullStatus/></iq>",
                "50911": "<GetVolume><volume>13</volume></GetVolume>",
@@ -343,7 +343,7 @@ def test_a_second_connect_for_another_source_switches_the_experience_and_restart
                "50913": "<range><minimum>0</minimum><maximum>90</maximum></range>"}
     role, session = make_role(log, replies)
     switched = []
-    role.on_source_switched = switched.append
+    role.on_source_asked = switched.append
     settled = threading.Event()
     role.on_listener_joined = lambda p: settled.set()
     lis = role.adopt(PEER, session, Audio(), SOURCES["beoradio"])
@@ -364,7 +364,10 @@ def test_a_second_connect_for_another_source_switches_the_experience_and_restart
     unknown = Stanza(f"<iq id='172' type='set' from='{PEER.jid}'><Connect xmlns='beocore.player.1'>"
                      "<sourceId>tape</sourceId><connectionInfo>FPS://x.local</connectionInfo></Connect></iq>")
     assert role._handle(lis, unknown) is True
-    assert role.experience.source.key == "linein" and len(switched) == 1
+    assert role.experience.source.key == "linein" and len(switched) == 2
+    log.clear()
+    assert role._handle(lis, other) is True
+    assert [s.key for s in switched] == ["linein", "linein", "linein"]
 
 
 def test_a_listener_that_left_and_connects_again_on_its_session_is_taken_on_afresh():

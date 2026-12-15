@@ -8,8 +8,8 @@ and pause, the next and previous track, the digits and GO of the machine's
 own remote, MUSIC to switch on, a long MUSIC to join what plays elsewhere in
 the house, and the power button for standby.
 
-What the remote shows in its own display is not given to it: it is told
-that by a product through a service of its own, which is not known here.
+The remote takes the product only when the product offers the service it
+looks for; ``remote_service.py`` offers it and pairs remotes.
 """
 
 import json
@@ -40,9 +40,9 @@ KEY_MUTE, KEY_VOLUMEDOWN, KEY_VOLUMEUP, KEY_POWER = 113, 114, 115, 116
 KEY_PAUSE, KEY_STOP = 119, 128
 KEY_NEXTSONG, KEY_PLAYPAUSE, KEY_PREVIOUSSONG, KEY_STOPCD = 163, 164, 165, 166
 KEY_PLAY = 207
-KEY_LEFT, KEY_RIGHT = 105, 106
+KEY_UP, KEY_LEFT, KEY_RIGHT, KEY_DOWN = 103, 105, 106, 108
 KEY_SELECT = 353
-KEY_CHANNELDOWN, KEY_CHANNELUP = 402, 403
+KEY_CHANNELUP, KEY_CHANNELDOWN = 402, 403
 # The remote's digits and its own source buttons come as numbered buttons.
 BTN_DIGIT_0 = 260
 BTN_MUSIC = 271
@@ -52,8 +52,9 @@ ACTIONS: Dict[int, str] = {
     KEY_POWER: "standby",
     KEY_PLAY: "play_pause", KEY_PLAYPAUSE: "play_pause",
     KEY_PAUSE: "pause", KEY_STOP: "pause", KEY_STOPCD: "pause",
-    KEY_NEXTSONG: "next", KEY_RIGHT: "next", KEY_CHANNELUP: "next",
-    KEY_PREVIOUSSONG: "prev", KEY_LEFT: "prev", KEY_CHANNELDOWN: "prev",
+    # P+ and P- step through the tracks or stations, as the arrows do.
+    KEY_NEXTSONG: "next", KEY_RIGHT: "next", KEY_UP: "next", KEY_CHANNELUP: "next",
+    KEY_PREVIOUSSONG: "prev", KEY_LEFT: "prev", KEY_DOWN: "prev", KEY_CHANNELDOWN: "prev",
     KEY_SELECT: "go",
     BTN_MUSIC: "music",
 }

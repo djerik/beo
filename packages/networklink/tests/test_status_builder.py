@@ -12,7 +12,8 @@ import golden_identities as pinned
 from beo.networklink.beocore import DISCO, DISCO_FEATURES, Session, _x
 from beo.product.identity import ProductIdentity
 from beo.networklink.sources import (Catalog, Experience, NowPlaying, SOURCES, STANDARD,
-                                     STANDARD_SOURCES, SourceDescriptor, StatusBuilder, Volume)
+                                     STANDARD_SOURCES, SourceDescriptor, StatusBuilder, StoredMusic,
+                                     Volume)
 
 GOLDEN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "golden")
 IDENT = ProductIdentity.from_jid(pinned.OUR_JID, pinned.OUR_NAME, pinned.OUR_MAC)
@@ -135,6 +136,23 @@ def test_now_playing_is_empty_until_the_product_speaks():
     data = StatusBuilder.now_playing_data(exp)
     assert data.startswith("<name></name><genre></genre>")
     assert "<stationId></stationId><playQueueItemId>CD</playQueueItemId>" in data
+
+
+def test_a_track_is_told_as_stored_music_with_the_notification_s_fields():
+    exp = Experience(SOURCES["CD"], IDENT.full_jid())
+    exp.now_playing = StoredMusic(name="Track 7", duration=240, track_id="cd1-7",
+                                  artist="A & B", album="CD 1", image_url="http://x/c.jpg")
+    assert StatusBuilder.now_playing_type(exp) == "NOW_PLAYING_STORED_MUSIC"
+    image = "<item><url>http://x/c.jpg</url><size>large</size><mediatype>image/jpeg</mediatype></item>"
+    assert StatusBuilder.now_playing_data(exp) == (
+        "<name>Track 7</name><duration>240</duration><trackId>cd1-7</trackId>"
+        f"<trackImage>{image}</trackImage><artist>A &amp; B</artist><artistImage></artistImage>"
+        f"<album>CD 1</album><albumImage>{image}</albumImage><genre></genre><originalSource>"
+        "</originalSource><playQueueId>CD</playQueueId><playQueueItemId>CD</playQueueItemId>")
+    assert StatusBuilder.now_playing(exp).startswith(
+        "<NOTIFICATION><type>NOW_PLAYING_STORED_MUSIC</type><kind>playing</kind><data><name>")
+    full = StatusBuilder.full_status(IDENT, exp, Volume())
+    assert full.count("NOW_PLAYING_STORED_MUSIC") == 2 and "NOW_PLAYING_NET_RADIO" not in full
 
 
 def test_stream_header_has_no_xml_declaration_and_double_quotes():

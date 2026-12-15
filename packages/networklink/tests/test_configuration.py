@@ -264,3 +264,28 @@ def test_the_mirror_says_once_when_our_entry_goes(monkeypatch):
     assert m.refresh() and m.refresh() and told == [1]
     leader.document = network(entry(), peer_entry())
     assert m.refresh() and told == [1]
+
+
+def test_looking_for_the_leader_leaves_no_browser_behind(monkeypatch):
+    import sys
+    import types
+    made = []
+
+    class Browser:
+        def __init__(self, zc, service, listener):
+            self.cancelled = False
+            made.append(self)
+
+        def cancel(self):
+            self.cancelled = True
+
+    class Zeroconf:
+        closed = False
+
+        def close(self):
+            Zeroconf.closed = True
+
+    monkeypatch.setitem(sys.modules, "zeroconf",
+                        types.SimpleNamespace(ServiceBrowser=Browser, Zeroconf=Zeroconf))
+    assert configuration.find_leader(seconds=0) is None
+    assert [b.cancelled for b in made] == [True] and Zeroconf.closed

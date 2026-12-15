@@ -267,7 +267,18 @@ def main(argv=None) -> int:
     # be paired later, and costs nothing while it is not there.
     if a.remote.strip().lower() not in _OFF + ("0", "false"):
         from .remote import Remote, RemoteInput
+        from .remote_service import AppApi, Pairing, ProductService, ProductValues
         RemoteInput(Remote(facade)).start()
+        # The service a remote looks for on a product before it takes it.
+        values = ProductValues(facade.source_choices, choose=facade.activate_source)
+        ProductService(values, alias=lambda: facade.FRIENDLY).start()
+        pairing = Pairing()
+        api = AppApi(pairing, changed=lambda: facade.notifier.send(
+            "WebSocketEventNotification", {"value": "remoteControlDevices", "code": ""}))
+        facade.serve("/api/v1/setup/remotes", api.remotes)
+        facade.serve("/api/v1/setup/bluetooth/visibility", api.visibility)
+        if web is not None:
+            web.remotes = api
 
     def beolink_out(*args, **kw):
         out = BeolinkOut(*args, sources=sources_for(machine), **kw)
