@@ -5,6 +5,8 @@ the application share one version.
 
 ## Unreleased
 
+## 0.4.3 — 2026-12-16
+
 ### Added
 
 - **Other products draw the machine.** The product tells other products
