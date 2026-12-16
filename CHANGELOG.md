@@ -5,6 +5,13 @@ the application share one version.
 
 ## Unreleased
 
+### Added
+
+- **Other products draw the machine.** The product tells other products
+  which classic product is behind it, as a BeoLink Converter NL/ML does, so
+  a Beosound Moment shows a BeoSound 9000 instead of a Beoplay M3. It follows
+  the machine by itself; the product's page can pick another icon or none.
+
 ## 0.4.2 — 2026-12-16
 
 ### Added

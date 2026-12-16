@@ -54,6 +54,16 @@ six discs, and whichever is picked the one disc plays. A
 configuration written before this setting existed has no such line, and a bus
 is then taken to have a BeoSound 9000 on it.
 
+`BEO_ML_ICON` is the classic product other products draw for this one, a
+Beosound Moment among them. It is sent as `proxyMasterLinkType` in
+`/BeoDevice`, the field a BeoLink Converter NL/ML sends for its own "Icon shown
+in Apps"; the product type, type and item number stay as they are. Left empty
+it follows `BEO_MACHINE`, `none` sends no icon, and `bs9000`, `bc2`, `bs5`,
+`bs4` or `bs3000` names one. `BEOSOUND_9000` and `BEOCENTER_2` have been read
+off a converter; the other three follow their pattern and have not. A
+BeoSound 3200 is drawn as a 3000, which the converter has and the 3200 looks
+like. The product's page sets it.
+
 `BEO_BACKEND` is `masterlink` when the machine is on the bus, and `none` when
 no bus is attached. `BEO_MACHINE=bs9000` with `BEO_BACKEND=none` shows the
 9000's product in the app with nothing on the other side, which is how the app

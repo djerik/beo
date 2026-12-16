@@ -75,6 +75,7 @@ SERIAL = load_serial()
 # Must be a value the peers recognise, and must agree with /BeoDevice. Making
 # it internally consistent instead killed the connection.
 PRODUCT_TYPE = PROFILE.product_type
+PROXY_ML_TYPE = PROFILE.proxy_masterlink_type
 FRIENDLY = PROFILE.friendly
 # Must parse as a .NET System.Version, or the app crashes outright
 # (docs/app-protocol.md §1).
@@ -1723,12 +1724,13 @@ def _apply_profile(profile):
     The facade keeps these as module-level names because every route reads them
     directly; this is the one place that sets them, so they cannot drift apart.
     """
-    global PROFILE, TYPE_NUMBER, ITEM_NUMBER, PRODUCT_TYPE, FRIENDLY, FIRMWARE
+    global PROFILE, TYPE_NUMBER, ITEM_NUMBER, PRODUCT_TYPE, PROXY_ML_TYPE, FRIENDLY, FIRMWARE
     global HOSTNAME, CD_COUNT, CLASSICS_PREFIX, REMOTE_CA_ID
     PROFILE = profile
     TYPE_NUMBER = profile.type_number
     ITEM_NUMBER = profile.item_number
     PRODUCT_TYPE = profile.product_type
+    PROXY_ML_TYPE = profile.proxy_masterlink_type
     FRIENDLY = profile.friendly
     FIRMWARE = profile.firmware
     HOSTNAME = profile.host_prefix + "-" + SERIAL + ".local."
@@ -1745,7 +1747,7 @@ def _apply_profile(profile):
 
 # ---- Legacy BeoZone/BeoDevice (kept so older discovery paths still answer) ---
 def beodevice():
-    return {"beoDevice": {
+    device = {
         # Must agree with productType in the _beoremote announcement.
         "productId": {"productType": PRODUCT_TYPE, "typeNumber": TYPE_NUMBER,
                       "serialNumber": SERIAL, "itemNumber": ITEM_NUMBER},
@@ -1755,7 +1757,12 @@ def beodevice():
         "hardware": {"version": "S53", "type": TYPE_NUMBER, "item": ITEM_NUMBER,
                      "serial": SERIAL, "mac": MAC},
         "profiles": [{"name": "lineInSettingsProfile", "version": 1}],
-    }}
+    }
+    # The icon a Moment draws for us, as a BeoLink Converter NL/ML sends it:
+    # the field alone changes, type, item and product type stay as they are.
+    if PROXY_ML_TYPE:
+        device["proxyMasterLinkType"] = PROXY_ML_TYPE
+    return {"beoDevice": device}
 
 
 LEGACY_ROUTES = {

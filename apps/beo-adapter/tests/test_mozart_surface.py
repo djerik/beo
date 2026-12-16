@@ -210,3 +210,19 @@ def test_the_system_products_answer_for_the_whole_configuration():
     assert [p["online"] for p in products] == [True, True, False]
     assert products[0]["source"][0]["id"].startswith("CD:")
     assert len(answer("/BeoZone/System/Products")["products"]) == 1
+
+
+def test_the_icon_is_sent_as_a_converter_sends_it_and_only_when_there_is_one():
+    """A BeoLink Converter NL/ML changes proxyMasterLinkType and nothing else
+    when its icon is changed; a Moment then draws the machine. With no icon
+    the field is left out, as before the setting existed."""
+    assert "proxyMasterLinkType" not in facade.beodevice()["beoDevice"]
+    profile = ClassicsAdapterProfile()
+    profile.proxy_masterlink_type = "BEOSOUND_9000"
+    try:
+        facade._apply_profile(profile)
+        device = facade.beodevice()["beoDevice"]
+        assert device["proxyMasterLinkType"] == "BEOSOUND_9000"
+        assert device["productId"]["productType"] == "CA17", "what an M3 knows us by stays"
+    finally:
+        facade._apply_profile(ClassicsAdapterProfile())

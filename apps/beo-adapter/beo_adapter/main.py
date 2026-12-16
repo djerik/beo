@@ -43,10 +43,8 @@ def _default_machine() -> str:
     has only BEO_BACKEND, and the only machine there was then is a BeoSound
     9000, so that is what a missing BEO_MACHINE means on a bus.
     """
-    explicit = os.environ.get("BEO_MACHINE", "").strip().lower()
-    if explicit:
-        return explicit
-    return "none" if _backend_off() else "bs9000"
+    from .icons import configured_machine
+    return configured_machine(os.environ)
 
 
 def _default_ml_interface() -> str:
@@ -153,6 +151,10 @@ def main(argv=None) -> int:
                     help="which Mozart product the app should see (BEO_PRODUCT in the "
                          "configuration). beolab-8 is the verified one; see "
                          "beo.mozart.profile.MOZART_TYPES for the rest")
+    ap.add_argument("--ml-icon", default=os.environ.get("BEO_ML_ICON", ""),
+                    help="the classic product other products draw for this one "
+                         "(BEO_ML_ICON in the configuration): bs9000, bc2, bs5, bs4, "
+                         "bs3000, or none. Left empty, the machine's own")
     a, rest = ap.parse_known_args(argv)
     if a.enrol is None:
         from .admin import enrol_on
@@ -165,10 +167,12 @@ def main(argv=None) -> int:
     from beo.mozart.profile import mozart_type
     from .machines import NoMachine, machine_named, profile_for, sources_for
     from .ml_bridge import INTERFACES
+    from .icons import icon_for
 
     try:
         machine = machine_named(a.machine)
         mozart = mozart_type(a.product)
+        icon = icon_for(a.ml_icon, a.machine)
         if a.ml_interface not in INTERFACES:
             raise ValueError("no MasterLink interface called %r; one of %s" % (a.ml_interface, ", ".join(INTERFACES)))
     except ValueError as e:
@@ -204,6 +208,7 @@ def main(argv=None) -> int:
     # plain speaker, because a disc player in the app with no discs to play is
     # a promise nothing can keep.
     profile = profile_for(machine, mozart)
+    profile.proxy_masterlink_type = icon.wire if icon is not None else ""
     from .admin import version
     log.info("version: %s", version())
     log.info("product: %s (type %s%s)", mozart.display_name, mozart.type_number,
@@ -211,6 +216,8 @@ def main(argv=None) -> int:
     log.info("behind it: %s%s%s", machine.description if machine else "nothing, a plain speaker",
              "" if machine is None or machine.verified else ", not verified on the machine",
              "" if machine is None or not isinstance(backend, NoMachine) else ", no bus attached")
+    log.info("icon for other products: %s", "none" if icon is None else "%s (%s%s)" % (
+        icon.label, icon.wire, "" if icon.verified else ", not read off a converter"))
 
     # Who else is on the network, found the way a real product finds it: by
     # listening, from now until the process ends. There is no list to maintain

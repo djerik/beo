@@ -132,6 +132,11 @@ class ProductProfile:
     friendly: Optional[str] = None
     host_prefix: Optional[str] = None
 
+    # proxyMasterLinkType in /BeoDevice: the classic product other products
+    # draw for this one, as a BeoLink Converter NL/ML sends it (BEOSOUND_9000,
+    # say). Empty sends no such field.
+    proxy_masterlink_type = ""
+
     # The top of the volume scale, and with it the range of the app's slider.
     volume_maximum = 100
 

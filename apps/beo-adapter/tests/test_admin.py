@@ -58,6 +58,26 @@ def test_the_settings_say_what_the_file_says(tmp_path):
     assert "BEO_ACOUSTID_KEY" not in shown and "BEO_SERIAL" not in shown
 
 
+def test_the_icon_is_left_to_the_machine_and_says_which_that_is(tmp_path):
+    env = admin.read_env(str(env_file(tmp_path)))
+    icon = {s["key"]: s for s in admin.settings(env, cards=CARDS, types={})}["BEO_ML_ICON"]
+    assert icon["value"] == "" and icon["choices"][:2] == ["", "none"]
+    assert icon["labels"][""] == "BeoSound 9000", "no BEO_MACHINE means a 9000"
+    icon = admin.icon_setting({"BEO_MACHINE": "bc2", "BEO_ML_ICON": "bs5"})
+    assert icon["value"] == "bs5" and icon["labels"][""] == "BeoCenter 2"
+    assert admin.icon_setting({"BEO_BACKEND": "none"})["labels"][""] == ""
+
+
+def test_an_icon_is_written_and_an_unknown_one_refused(tmp_path, monkeypatch):
+    env = admin.read_env(str(env_file(tmp_path)))
+    monkeypatch.setattr(admin, "sound_cards", lambda: CARDS)
+    monkeypatch.setattr(admin, "product_types", lambda: {"beolab-28": "Beolab 28"})
+    assert admin.changes_for({"BEO_ML_ICON": "bc2"}, env) == {"BEO_ML_ICON": "bc2"}
+    assert admin.changes_for({"BEO_ML_ICON": ""}, env) == {}
+    with pytest.raises(ValueError):
+        admin.changes_for({"BEO_ML_ICON": "bs7000"}, env)
+
+
 def test_only_what_changed_is_written_and_a_listen_list_survives_on(tmp_path, monkeypatch):
     env = admin.read_env(str(env_file(tmp_path)))
     monkeypatch.setattr(admin, "sound_cards", lambda: CARDS)

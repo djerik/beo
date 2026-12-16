@@ -2,8 +2,8 @@
 for the page in a browser.
 
 The settings are the lines of /etc/beo/product.env the owner may change: the
-name, the product the app sees, what the product does on the network, what it
-shows, its own output and how much it logs. They are read when the service
+name, the product the app sees, the icon other products draw for it, what the
+product does on the network, what it shows, its own output and how much it logs. They are read when the service
 starts, so a change takes effect at the next start, and that start waits for
 the music to stop unless the owner says otherwise. What could leave the
 product unable to start (the machine, the Master Link port, the sound cards
@@ -125,6 +125,19 @@ def product_types() -> Dict[str, str]:
     return {k: t.display_name for k, t in MOZART_TYPES.items()}
 
 
+def icon_setting(env: Dict[str, str]) -> dict:
+    """BEO_ML_ICON: empty follows the machine, and its label says which icon
+    that is, so the page can show what the product sends without a choice."""
+    from .icons import AUTO, ICONS, NONE, configured_machine, icon_for
+    value = (env.get("BEO_ML_ICON") or AUTO).strip().lower()
+    choices = [AUTO, NONE] + list(ICONS)
+    auto = icon_for(AUTO, configured_machine(env))
+    labels = {k: i.label for k, i in ICONS.items()}
+    labels[AUTO] = auto.label if auto is not None else ""
+    return {"key": "BEO_ML_ICON", "kind": "choice", "value": value,
+            "choices": choices if value in choices else [value] + choices, "labels": labels}
+
+
 def settings(env: Optional[Dict[str, str]] = None, *, cards: Optional[List[str]] = None,
              types: Optional[Dict[str, str]] = None) -> List[dict]:
     """What the page shows: each setting, its value and its kind."""
@@ -138,6 +151,7 @@ def settings(env: Optional[Dict[str, str]] = None, *, cards: Optional[List[str]]
         {"key": "BEO_PRODUCT", "kind": "choice", "value": product,
          "choices": list(types) if product in types else [product] + list(types),
          "labels": dict(types)},
+        icon_setting(env),
         {"key": "BEO_BEOLINK", "kind": "bool", "value": said_on(env.get("BEO_BEOLINK"))},
         {"key": "BEO_LISTEN", "kind": "bool", "value": listen_on(env.get("BEO_LISTEN", ""))},
         {"key": "BEO_ENROL", "kind": "bool",
