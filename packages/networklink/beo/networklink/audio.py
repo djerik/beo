@@ -7,6 +7,7 @@ queue per listener, oldest dropped on overflow.
 """
 from __future__ import annotations
 
+import itertools
 import logging
 import math
 import queue
@@ -416,7 +417,9 @@ class AlsaPlayback:
     not a drift that grows.
 
     Blocks are queued and written by a thread of their own: aplay blocks while
-    the card is not clocked, and the receiver must never wait for it.
+    the card is not clocked, and the receiver must never wait for it. The
+    queue is ordered by each block's time, so a block that was asked for again
+    and arrives after the ones behind it is still played in its place.
 
     ``latency_ms`` is how long the output takes from aplay to the ear: each
     block is written that much ahead of its time. A card is a few periods; a
@@ -435,7 +438,8 @@ class AlsaPlayback:
         self.format = fmt
         self.now_ns = now_ns
         self.latency_ns = latency_ms * 1_000_000
-        self.q: "queue.Queue" = queue.Queue(maxsize=depth)
+        self.q: "queue.PriorityQueue" = queue.PriorityQueue(maxsize=depth)
+        self._order = itertools.count()     # equal times keep their arrival order
         self.proc = None
         self.played = 0
         self.dropped = 0
@@ -467,14 +471,15 @@ class AlsaPlayback:
 
     def write(self, block) -> None:
         """Queue one received block: ``block.device_ns`` is when, ``block.pcm`` what."""
+        item = (block.device_ns, next(self._order), block.pcm)
         try:
-            self.q.put_nowait((block.device_ns, block.pcm))
+            self.q.put_nowait(item)
         except queue.Full:
             # The oldest goes: it is the one whose time has most likely passed.
             try:
                 self.q.get_nowait()
                 self.dropped += 1
-                self.q.put_nowait((block.device_ns, block.pcm))
+                self.q.put_nowait(item)
             except (queue.Empty, queue.Full):
                 pass
 
@@ -499,7 +504,7 @@ class AlsaPlayback:
         proc = self.proc
         while not self._stop.is_set():
             try:
-                pts_ns, pcm = self.q.get(timeout=0.2)
+                pts_ns, _, pcm = self.q.get(timeout=0.2)
             except queue.Empty:
                 continue
             if not self._due(pts_ns):

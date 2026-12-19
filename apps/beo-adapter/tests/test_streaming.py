@@ -89,8 +89,8 @@ def test_listeners_are_told_the_disc_s_track_as_a_track(out, monkeypatch):
     out.progress()
     np = out.role.now_playing
     assert isinstance(np, StoredMusic)
-    assert (np.name, np.album, np.track_id, np.duration) == ("Track 5", "CD 2", "cd2-5",
-                                                             facade.TRACK_SECONDS)
+    assert (np.name, np.artist, np.album, np.track_id, np.duration) == (
+        "Track 5", "CD 2", "", "cd2-5", facade.TRACK_SECONDS)
     facade._active["track"] = 6
     out.progress()
     assert out.role.now_playing.name == "Track 6"

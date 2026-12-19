@@ -66,6 +66,7 @@ log = logging.getLogger("beo.networklink.fps")
 PORT = 1234
 MAGIC = 0x1234
 REQUEST_MAGIC = 0x1235         # a listener's request for a datagram again, on PORT + 1
+REQUEST_MAX = 16               # sequence numbers one request of ours names at most
 RECENT_DATAGRAMS = 256         # kept for such requests: about six seconds
 HEADER_BYTES = 32
 CHANNELS = 2
@@ -273,6 +274,12 @@ class Retransmitter:
                 continue
             for seq in sequences:
                 sender.resend(seq)
+
+
+def build_request(sequences: List[int]) -> bytes:
+    """A request for these datagrams again, as a listener sends it."""
+    return struct.pack(">HH%dH" % len(sequences), REQUEST_MAGIC, len(sequences),
+                       *(s & 0xFFFF for s in sequences))
 
 
 def parse_request(data: bytes) -> Optional[List[int]]:
@@ -745,6 +752,10 @@ class FpsReceiver:
         self.short = 0                     # datagrams shorter than the header, not markers
         self.markers = 0                   # 16-byte mute/unmute markers
         self.marker_counters: List[int] = []
+        self.asked = 0                     # sequence numbers asked for again
+        self.recovered = 0                 # of those, the ones that came
+        self.late = 0                      # behind the stream and not asked for: dropped
+        self._holes: "collections.OrderedDict[int, None]" = collections.OrderedDict()
         self.prev_seq = None
         self.prev_dev = None
         self.prev_str = None
@@ -824,9 +835,12 @@ class FpsReceiver:
         if len(data) == 16 and data[6:8] == MARKER_4_7[2:]:
             # The 16-byte marker (mute/unmute control datagram). It uses a
             # sequence number of the audio series, so it keeps continuity.
+            step = self._step(seq, addr)
+            if step is None:
+                return None
             self.markers += 1
             self.marker_counters.append(struct.unpack(">H", data[4:6])[0])
-            if self.prev_seq is not None and (seq - self.prev_seq) & 0xFFFF != 1:
+            if step != 1:
                 self.gaps += 1
             self.prev_seq = seq
             return None
@@ -837,15 +851,21 @@ class FpsReceiver:
         dev = struct.unpack(">Q", data[8:16])[0]
         c1623 = data[16:24].hex()
         stm = struct.unpack(">q", data[24:32])[0]
+        step = self._step(seq, addr)
+        if step is None:
+            return None
+        if step <= 0:
+            # A hole filled: it plays by its own time, and the stream goes on
+            # from where it was.
+            self.n += 1
+            return FpsBlock(seq, c47, dev, stm, data[HEADER_BYTES:], now, addr[0])
         self.consts.add((c47.hex(), c1623))
         self.payload_sizes.add(len(data) - HEADER_BYTES)
 
         gap = 0
-        if self.prev_seq is not None:
-            step = (seq - self.prev_seq) & 0xFFFF
-            if step != 1:
-                self.gaps += 1
-                gap = step - 1
+        if step != 1:
+            self.gaps += 1
+            gap = step - 1
         if self.prev_dev is not None:
             self.dev_deltas.append(dev - self.prev_dev)
             self.str_deltas.append(stm - self.prev_str)
@@ -856,6 +876,41 @@ class FpsReceiver:
         self.last_arrival = now
         self.n += 1
         return FpsBlock(seq, c47, dev, stm, data[HEADER_BYTES:], now, addr[0], gap)
+
+    def _step(self, seq: int, addr) -> Optional[int]:
+        """How far ``seq`` is ahead of the last one in the stream: 1 is the
+        next, more is a gap, whose datagrams are asked for at once. A step of
+        0 or less is a datagram that was asked for and came; None is one
+        behind the stream that was not, which has nothing to fill."""
+        if self.prev_seq is None:
+            return 1
+        step = ((seq - self.prev_seq + 0x8000) & 0xFFFF) - 0x8000
+        if step <= 0:
+            if seq in self._holes:
+                del self._holes[seq]
+                self.recovered += 1
+                return step
+            self.late += 1
+            return None
+        if step > 1:
+            self._ask([(self.prev_seq + i) & 0xFFFF for i in range(1, min(step, REQUEST_MAX + 1))],
+                      addr[0])
+        return step
+
+    def _ask(self, sequences: List[int], host: str) -> None:
+        """The source sends a datagram again when it is asked, on the stream
+        port plus one; asked at once, it arrives long before its time."""
+        for s in sequences:
+            self._holes[s] = None
+        while len(self._holes) > 4 * REQUEST_MAX:
+            self._holes.popitem(last=False)
+        self.asked += len(sequences)
+        if self._udp is None:
+            return
+        try:
+            self._udp.sendto(build_request(sequences), (host, self.port + 1))
+        except OSError as e:
+            log.info("FPS: could not ask %s for %d datagram(s) again: %s", host, len(sequences), e)
 
     def blocks(self, seconds: Optional[float] = None) -> Iterator[FpsBlock]:
         """Yield audio blocks as they arrive, for ``seconds`` (None = until close)."""
@@ -877,6 +932,7 @@ class FpsReceiver:
         out = {
             "peer": self.peer, "datagrams": self.n, "bad_magic": self.bad_magic,
             "short": self.short, "gaps": self.gaps,
+            "asked": self.asked, "recovered": self.recovered, "late": self.late,
             "markers": self.markers, "marker_counters": list(self.marker_counters),
             "payload_sizes": sorted(self.payload_sizes),
             "header_constants": sorted(self.consts),
@@ -897,7 +953,7 @@ class FpsReceiver:
 
 __all__ = [
     "AudioFormat", "FORMAT_44100", "RATE_HZ", "FpsClock", "MonotonicClock",
-    "OffsetPtpClock", "build_header", "build_marker", "FpsSender", "FpsStats",
-    "FpsReceiver", "FpsBlock", "PORT", "MAGIC", "HEADER_BYTES", "SESSION_FIELD",
+    "OffsetPtpClock", "build_header", "build_marker", "build_request", "FpsSender",
+    "FpsStats", "FpsReceiver", "FpsBlock", "PORT", "MAGIC", "HEADER_BYTES", "SESSION_FIELD",
     "PTP_LEAD_NS", "STREAM_START_NS", "TOS_AF41",
 ]

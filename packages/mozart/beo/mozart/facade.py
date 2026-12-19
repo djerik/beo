@@ -31,6 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from zeroconf import Zeroconf, ServiceInfo
 
 from beo.product.identity import SERIAL_FILE, load_serial
+from beo.product.playback import Volume
 
 from .profile import ProductProfile
 
@@ -80,6 +81,39 @@ FRIENDLY = PROFILE.friendly
 # Must parse as a .NET System.Version, or the app crashes outright
 # (docs/app-protocol.md §1).
 FIRMWARE = PROFILE.firmware
+
+# What the other products are told the product is, where that differs from
+# what the app sees: type number, item number and product type. Empty means
+# the app's. A product the app knows by one jid and the others by another
+# cannot be shown by the app as one group.
+NL_TYPE_NUMBER = ""
+NL_ITEM_NUMBER = ""
+NL_PRODUCT_TYPE = ""
+
+
+def set_networklink_identity(type_number: str = "", item_number: str = "",
+                             product_type: str = "") -> None:
+    """What the other products are told the product is; empty keeps the app's."""
+    global NL_TYPE_NUMBER, NL_ITEM_NUMBER, NL_PRODUCT_TYPE
+    NL_TYPE_NUMBER, NL_ITEM_NUMBER = type_number, item_number
+    NL_PRODUCT_TYPE = product_type
+
+
+def nl_type_number() -> str:
+    return NL_TYPE_NUMBER or TYPE_NUMBER
+
+
+def nl_item_number() -> str:
+    return NL_ITEM_NUMBER or ITEM_NUMBER
+
+
+def nl_product_type() -> str:
+    return NL_PRODUCT_TYPE or PRODUCT_TYPE
+
+
+def nl_jid() -> str:
+    """The jid the other products know the product by."""
+    return f"{nl_type_number()}.{nl_item_number()}.{SERIAL}@products.bang-olufsen.com"
 def _real_mac():
     """The machine's own MAC.
 
@@ -163,7 +197,7 @@ def set_system_products_provider(fn):
 def system_products():
     """Ourselves first, as we are, then every other product in the
     configuration, online if it has been heard from."""
-    own_jid = f"{TYPE_NUMBER}.{ITEM_NUMBER}.{SERIAL}@products.bang-olufsen.com"
+    own_jid = nl_jid()
     own = {
         "jid": own_jid,
         "friendlyName": FRIENDLY,
@@ -543,6 +577,12 @@ def _bring_in_on_switch_on():
             log.warning("     -> %s should play along but cannot be reached", jid)
 
     threading.Thread(target=bring_in, name="play-on", daemon=True).start()
+
+
+def beolink_volume():
+    """The product's own level, mute and top, as another product asks for
+    them: a source that shows the group's volumes reads ours from here."""
+    return Volume(int(_volume["level"]), bool(_volume["muted"]), 0, int(_volume["maximum"]))
 
 
 def machine_switched_on():
@@ -1201,7 +1241,7 @@ def beozone_source(cd=None):
     One entry per source type, not per disc; the shape is a product's own
     (docs/app-protocol.md §10).
     """
-    jid = f"{TYPE_NUMBER}.{ITEM_NUMBER}.{SERIAL}@products.bang-olufsen.com"
+    jid = nl_jid()
     sid = f"CD:{jid}"
     return [sid, {
         "id": sid,
@@ -1244,7 +1284,7 @@ def _notify_source():
     None when it plays nothing of its own."""
     if _active["state"] not in ("started", "paused"):
         return None
-    jid = f"{TYPE_NUMBER}.{ITEM_NUMBER}.{SERIAL}@products.bang-olufsen.com"
+    jid = nl_jid()
     plain = plain_source(_active["source"])
     if plain is None:
         source = {"id": f"CD:{jid}", "friendlyName": "CD", "sourceType": {"type": "CD"},
@@ -1321,7 +1361,7 @@ class BeoNotify:
 
     def state(self):
         """What the stream would say now, by what it is about."""
-        jid = f"{TYPE_NUMBER}.{ITEM_NUMBER}.{SERIAL}@products.bang-olufsen.com"
+        jid = nl_jid()
         volume = ("VOLUME", "renderer", {"speaker": {
             "level": _volume["level"], "muted": _volume["muted"],
             "range": {"minimum": 0, "maximum": _volume["maximum"]}}})
@@ -1585,14 +1625,13 @@ GET_ROUTES = {
     # A leader as soon as anyone listens, 204 otherwise. An empty leader is an
     # empty group in the app (docs/app-protocol.md §9).
     "/api/v1/beolink/audioleader": lambda: (
-        {"jid": f"{TYPE_NUMBER}.{ITEM_NUMBER}.{SERIAL}@products.bang-olufsen.com",
+        {"jid": nl_jid(),
          "friendlyName": FRIENDLY, "audioTransport": OUR_TRANSPORT}
         if _beolink_listeners else NO_CONTENT),
 
     "/api/v1/content/active": lambda: active_content(),
     "/api/v1/beolink/enabled": lambda: {"value": True},
-    "/api/v1/beolink/self": lambda: {"jid": f"{TYPE_NUMBER}.{ITEM_NUMBER}.{SERIAL}"
-                                            "@products.bang-olufsen.com",
+    "/api/v1/beolink/self": lambda: {"jid": nl_jid(),
                                      "friendlyName": FRIENDLY},
     # Objects with jid and audioTransport, not bare jid strings
     # (docs/app-protocol.md §9).
@@ -1672,10 +1711,7 @@ GET_ROUTES = {
     "/BeoZone/Zone/Stream": lambda: {"features": ["PAUSE", "PLAY", "SKIP",
                                                   "STOP"]},
     "/BeoZone/Zone/List": lambda: {"features": ["STEP"]},
-    "/BeoZone/Zone/Sound/Volume/Speaker/Level": lambda: {
-        "level": 40,
-        "_capabilities": {"editable": ["level"]},
-        "_links": {"/relation/modify": {"href": "./"}}},
+    "/BeoZone/Zone/Sound/Volume/Speaker/Level": lambda: _editable("level", int(_volume["level"])),
     "/BeoZone/Zone/Sound/Mode": lambda: {"mode": {"list": [
         {"id": 1, "friendlyName": "default", "digit": 1,
          "_links": {"/relation/modify": {"href": "./1"},
@@ -1749,12 +1785,12 @@ def _apply_profile(profile):
 def beodevice():
     device = {
         # Must agree with productType in the _beoremote announcement.
-        "productId": {"productType": PRODUCT_TYPE, "typeNumber": TYPE_NUMBER,
-                      "serialNumber": SERIAL, "itemNumber": ITEM_NUMBER},
+        "productId": {"productType": nl_product_type(), "typeNumber": nl_type_number(),
+                      "serialNumber": SERIAL, "itemNumber": nl_item_number()},
         "productFamily": "mozart",
         "productFriendlyName": {"productFriendlyName": FRIENDLY},
         "software": {"version": FIRMWARE},
-        "hardware": {"version": "S53", "type": TYPE_NUMBER, "item": ITEM_NUMBER,
+        "hardware": {"version": "S53", "type": nl_type_number(), "item": nl_item_number(),
                      "serial": SERIAL, "mac": MAC},
         "profiles": [{"name": "lineInSettingsProfile", "version": 1}],
     }
@@ -1765,10 +1801,27 @@ def beodevice():
     return {"beoDevice": device}
 
 
+def beozone_speaker():
+    """The product's own volume, read by a product listening to this one to show it."""
+    return {"level": int(_volume["level"]), "muted": bool(_volume["muted"]),
+            "range": {"minimum": 0, "maximum": int(_volume["maximum"])}}
+
+
+def _editable(key, value):
+    """One field of the volume, editable through a PUT to the same path."""
+    return {key: value, "_capabilities": {"editable": [key]},
+            "_links": {"/relation/modify": {"href": "./"}}}
+
+
+BEOZONE_SPEAKER = "/BeoZone/Zone/Sound/Volume/Speaker"
+# The transport as these surfaces name it, and the app's word for each.
+BEOZONE_STREAM = {"Play": "play", "Pause": "pause", "Forward": "skip", "Backward": "prev", "Stop": "stop"}
+
 LEGACY_ROUTES = {
     "/BeoDevice": beodevice,
-    "/BeoZone/Zone/Sound/Volume": lambda: {"volume": {"speaker": {
-        "level": 30, "muted": False, "range": {"minimum": 0, "maximum": 90}}}},
+    "/BeoZone/Zone/Sound/Volume": lambda: {"volume": {"speaker": beozone_speaker()}},
+    BEOZONE_SPEAKER: lambda: {"speaker": beozone_speaker()},
+    BEOZONE_SPEAKER + "/Muted": lambda: _editable("muted", bool(_volume["muted"])),
 }
 
 
@@ -1864,7 +1917,7 @@ class Handler(BaseHTTPRequestHandler):
         # added, and who listens now. The source id is the BeoZone shape,
         # CD:jid, not a Mozart content path (docs/app-protocol.md §10).
         if path == "/BeoZone/Zone/ActiveSources":
-            jid = f"{TYPE_NUMBER}.{ITEM_NUMBER}.{SERIAL}@products.bang-olufsen.com"
+            jid = nl_jid()
             cds = [f"CD:{jid}"]
             free = [p["jid"] for p in peers()]
             return self._send({"primaryExperience": {
@@ -1901,6 +1954,25 @@ class Handler(BaseHTTPRequestHandler):
             if path == prefix or path.startswith(prefix + "/"):
                 self.body = body
                 return handler(self, path)
+
+        # What other products send to a product's BeoZone surface: PUT and
+        # POST alike, since they differ between them.
+        if path.startswith("/BeoZone/Zone/Stream/"):
+            command = BEOZONE_STREAM.get(path[len("/BeoZone/Zone/Stream/"):])
+            return self._send({}, 204 if command and playback_command(command) == 200 else 404)
+        if path in (BEOZONE_SPEAKER, BEOZONE_SPEAKER + "/Level", BEOZONE_SPEAKER + "/Muted"):
+            try:
+                data = json.loads(body or b"{}")
+            except ValueError:
+                return self._send({"error": "bad json"}, 400)
+            values = data.get("speaker", data) if isinstance(data, dict) else {}
+            level = values.get("level")
+            level = level if isinstance(level, (int, float)) and not isinstance(level, bool) else None
+            muted = values.get("muted") if isinstance(values.get("muted"), bool) else None
+            if level is None and muted is None:
+                return self._send({}, 400)
+            set_volume(level=level, muted=muted)
+            return self._send({}, 204)
 
         if path.startswith("/api/v1/sound/volume"):
             try:
@@ -2168,6 +2240,39 @@ def request_ml_audio():
 _mdns = None
 
 
+ADDRESS_CHECK_S = 10.0
+
+
+def _follow_address(ip):
+    """The app only opens its WebSocket again on a Bonjour "found", which
+    needs a "lost" before it. So each time the product comes back on the
+    network, or comes on it with another address, it says goodbye first and
+    then announces itself at the address it has now."""
+    lost = False
+    while True:
+        time.sleep(ADDRESS_CHECK_S)
+        try:
+            now = get_lan_ip()
+        except OSError:
+            lost = True
+            continue
+        if now == ip and not lost:
+            continue
+        lost = False
+        if _mdns is None:
+            return
+        zc, info = _mdns
+        try:
+            zc.unregister_service(info)
+            time.sleep(1.0)
+            info.addresses = [socket.inet_aton(now)]
+            zc.register_service(info, cooperating_responders=True)
+            ip = now
+            log.info("mDNS: goodbye and announced again at %s", now)
+        except Exception as e:      # noqa: BLE001
+            log.warning("mDNS: not announced again at %s: %s", now, e)
+
+
 def shutdown_mdns():
     """The mDNS goodbye (TTL 0) for our record, once. Called from the SIGTERM
     handler BEFORE the process exits: without it the app keeps the record,
@@ -2268,14 +2373,13 @@ def run(argv=None, ml_backend=None, beolink_out_factory=None, profile=None):
         # One product, one jid, or the app cannot assemble the group
         # (docs/app-protocol.md §2).
         beolink_jid = (a.beolink_jid
-                       or f"{TYPE_NUMBER}.{ITEM_NUMBER}.{SERIAL}"
-                          "@products.bang-olufsen.com")
+                       or nl_jid())
         if a.beolink_jid:
             log.warning("BeoLink jid %s differs from the Mozart jid — the app will "
                         "not be able to show the group", a.beolink_jid)
         _beolink_out = BeolinkOut(beolink_jid, FRIENDLY, peers(),
                                   device=a.beolink_device, tone=a.beolink_tone,
-                                  product_type=PRODUCT_TYPE)
+                                  product_type=nl_product_type())
         if hasattr(_beolink_out, "on_expand_result"):
             _beolink_out.on_expand_result = _expand_result
 
@@ -2314,6 +2418,8 @@ def run(argv=None, ml_backend=None, beolink_out_factory=None, profile=None):
     global _mdns
     _mdns = (zc, info)
     log.info("mDNS: %s '%s' at %s:%d", SERVICE_TYPE, a.name, ip, a.port)
+    if not a.ip:
+        threading.Thread(target=_follow_address, args=(ip,), name="mdns-address", daemon=True).start()
     log.info("  TXT: tn=%s in=%s sn=%s fn='%s'", TYPE_NUMBER, ITEM_NUMBER, SERIAL, FRIENDLY)
 
     # Port 80 for the REST API and 8080 for the liveness ping, both required

@@ -209,10 +209,22 @@ def main(argv=None) -> int:
     # a promise nothing can keep.
     profile = profile_for(machine, mozart)
     profile.proxy_masterlink_type = icon.wire if icon is not None else ""
+
+    # What the other products are told the product is, and the remote keys
+    # its sources are listed with, where the configuration says otherwise.
+    from .admin import networklink_identity, said_on
+    from beo.networklink.sources import give_slot_keys
+    nl_type, nl_item, nl_product_type = networklink_identity(dict(os.environ))
+    facade.set_networklink_identity(nl_type, nl_item, nl_product_type)
+    give_slot_keys(said_on(os.environ.get("BEO_REMOTE_KEYS")))
     from .admin import version
     log.info("version: %s", version())
     log.info("product: %s (type %s%s)", mozart.display_name, mozart.type_number,
              "" if mozart.verified else ", not verified against the app")
+    if nl_type:
+        log.warning("other products are told it is %s.%s (%s); the app cannot show it in a "
+                    "group while that differs from what the app sees",
+                    nl_type, nl_item, nl_product_type)
     log.info("behind it: %s%s%s", machine.description if machine else "nothing, a plain speaker",
              "" if machine is None or machine.verified else ", not verified on the machine",
              "" if machine is None or not isinstance(backend, NoMachine) else ", no bus attached")
@@ -226,7 +238,8 @@ def main(argv=None) -> int:
     directory = None
     if not a.no_discovery:
         from beo.networklink.discovery import PeerDirectory
-        own = "%s.%s.%s" % (profile.type_number, profile.item_number, facade.SERIAL)
+        own = "%s.%s.%s" % (nl_type or profile.type_number, nl_item or profile.item_number,
+                            facade.SERIAL)
         directory = PeerDirectory(exclude_jid=own).start()
         facade.set_peers_provider(directory.peers)
 

@@ -341,8 +341,9 @@ class ListenerRole:
             if now - last >= self.report_interval:
                 last = now
                 st = rx.stats()
-                log.info("FPS: %d datagrams, %d gaps, %d markers, heartbeat %d bytes from %s",
-                         st["datagrams"], st["gaps"], st["markers"],
+                log.info("FPS: %d datagrams, %d gaps, %d asked again, %d came, %d markers, "
+                         "heartbeat %d bytes from %s",
+                         st["datagrams"], st["gaps"], st["asked"], st["recovered"], st["markers"],
                          st["heartbeat_bytes"], st["tcp_peer"])
 
     def _stop_receiver(self, cur: Listening) -> None:

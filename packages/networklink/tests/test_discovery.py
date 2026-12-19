@@ -93,3 +93,10 @@ def test_advertiser_chooser_prefers_avahi_and_falls_back_to_zeroconf():
     chosen = advertiser(IDENT, "203.0.113.2", avahi_available=lambda: False)
     assert isinstance(chosen, Advertiser) and not isinstance(chosen, AvahiAdvertiser)
     assert chosen.records() == advertiser(IDENT, "203.0.113.2", avahi_available=lambda: True).records()
+
+
+def test_a_converter_names_the_classic_product_it_stands_in_front_of():
+    from dataclasses import replace
+    assert "proxyMasterLinkType" not in Advertiser(IDENT, "203.0.113.2").records()[1][3]
+    converter = replace(IDENT, proxy_ml_type="BEOSOUND_9000")
+    assert Advertiser(converter, "203.0.113.2").records()[1][3]["proxyMasterLinkType"] == "BEOSOUND_9000"

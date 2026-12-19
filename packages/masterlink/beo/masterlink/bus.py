@@ -66,6 +66,7 @@ class Framer:
         self._buf = bytearray()
         self._first_t: Optional[float] = None
         self._last_t: Optional[float] = None
+        self.dropped_bytes = 0      # bytes that were part of no telegram, since start
 
     def feed(self, chunk: bytes, t: float) -> List[Telegram]:
         out: List[Telegram] = []
@@ -93,22 +94,27 @@ class Framer:
             return [tg]
         except TelegramError:
             pass
-        # Not a whole telegram. Two cases:
-        #  * our own echo arrives as "c1" then the rest 20 ms later → keep waiting;
-        #  * junk (a malformed telegram someone sent) followed by a good one →
-        #    the good one ends exactly at the buffer end: emit it, drop the junk.
+        # Not one telegram. If any telegram can be found in it, the burst is
+        # several telegrams with junk between them (a malformed one someone
+        # sent): every good one is kept, in order, and the rest is dropped.
         found = self._scan(raw)
-        if found and raw.endswith(found[-1].raw):
+        if found:
             self._buf.clear()
-            log.debug("framer: resynced, dropped %d bytes", len(raw) - sum(len(f.raw) for f in found))
+            self._drop(len(raw) - sum(len(f.raw) for f in found), raw)
             return found
+        # Nothing parses yet: our own echo can arrive as "c1" and the rest
+        # 20 ms later, so the bytes are kept until they are too many or too old.
         stale = self._first_t is not None and (t - self._first_t) > self.max_age_s
         if len(raw) < self.max_buffer and not stale:
             return []
         self._buf.clear()
-        if not found:
-            log.debug("framer: dropped %d unparsable bytes: %s", len(raw), raw.hex())
-        return found
+        self._drop(len(raw), raw)
+        return []
+
+    def _drop(self, n: int, raw: bytes) -> None:
+        if n:
+            self.dropped_bytes += n
+            log.debug("framer: dropped %d bytes that are no telegram: %s", n, raw.hex())
 
     @staticmethod
     def _scan(raw: bytes) -> List[Telegram]:

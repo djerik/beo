@@ -213,6 +213,26 @@ def test_state_follows_machine_not_keys(fake_bus):
     assert p.state.track == 7 and 4 in p.state.empty_discs
 
 
+def test_a_tray_marked_empty_is_cleared_when_that_disc_plays(fake_bus):
+    p, m, tr = make(fake_bus)
+    tr.inject(status(4, 7, 0x02, 0x2A))
+    assert wait_until(lambda: p.state.disc == 4 and p.state.track == 7 and p.state.is_playing)
+    tr.inject(status(4, None, 0x07, 0x22))
+    assert wait_until(lambda: 4 in p.state.empty_discs)
+    tr.inject(status(4, 2, 0x02, 0x2A))
+    assert wait_until(lambda: 4 not in p.state.empty_discs and p.state.track == 2)
+
+
+def test_a_tray_marked_empty_is_cleared_by_a_repeat_of_the_status_before_it(fake_bus):
+    p, m, tr = make(fake_bus)
+    tr.inject(status(4, 7, 0x02, 0x2A))
+    assert wait_until(lambda: p.state.disc == 4 and p.state.track == 7 and p.state.is_playing)
+    tr.inject(status(4, None, 0x07, 0x22))
+    assert wait_until(lambda: 4 in p.state.empty_discs)
+    tr.inject(status(4, 7, 0x02, 0x00))         # same disc, track and state, no change bits
+    assert wait_until(lambda: 4 not in p.state.empty_discs and p.state.is_playing)
+
+
 def test_a_profile_names_its_sources_by_slot_and_by_byte():
     assert BS9000.main.key == "CD" and BS9000.discs.count == 6
     assert BS9000.source("radio").code == 0x6F and BS9000.source("tape") is None
@@ -243,3 +263,17 @@ def test_the_keys_of_a_queued_operation_go_to_the_first_source(fake_bus):
     assert tr.sent[-1].body[-2:] == bytes([0x79, Beo4.STEP_UP])
     p.request_distribution()
     assert wait_until(lambda: tr.sent[-1].body.hex() == "c106010b00000045070102790002010000")
+
+
+def test_a_repeated_status_is_told_again_while_the_product_disagrees(fake_bus):
+    p, m, tr = make(fake_bus)
+    tr.inject(status(4, 7, 0x02, 0x2A))
+    assert wait_until(lambda: p.state.disc == 4 and p.state.track == 7)
+    told = []
+    p.on_state_changed.append(lambda o, n: told.append(n))
+    tr.inject(status(4, 7, 0x02, 0x2A))
+    time.sleep(0.05)
+    assert told == []                           # the product shows it already
+    p.agrees = lambda state: False
+    tr.inject(status(4, 7, 0x02, 0x2A))
+    assert wait_until(lambda: len(told) == 1 and told[0].track == 7)

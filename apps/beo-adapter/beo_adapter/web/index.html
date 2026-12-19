@@ -198,6 +198,14 @@ table.diag td:first-child { color: var(--muted); width: 38%; padding-right: 10px
   <label class="switch"><span class="grow"><span data-t="listenSetting">Play other products' music</span><br><span class="sub" data-t="listenHint2">This product can join what another one plays.</span></span><input type="checkbox" id="s_listen"></label>
   <label class="switch"><span class="grow"><span data-t="enrol">Add itself to the network</span><br><span class="sub" data-t="enrolHint">Without this, other products do not offer to play to it.</span></span><input type="checkbox" id="s_enrol"></label>
 </section>
+<section>
+  <h2 data-t="trying">For trying out</h2>
+  <p class="hint" style="margin-top:0" data-t="tryingHint">What other products are told the product is. For finding out what a product of B&amp;O's own needs to show it well; the first choice of each is the usual one.</p>
+  <label class="field" for="s_nlidentity" data-t="nlIdentity">Other products see it as</label>
+  <select id="s_nlidentity"></select>
+  <p class="hint" data-t="nlIdentityHint">As a converter it is known by another number, so the app cannot show it in a group with other products, and it joins the network as a new product.</p>
+  <label class="switch"><span class="grow"><span data-t="remoteKeys">List its sources with their remote keys</span><br><span class="sub" data-t="remoteKeysHint">CD and RADIO, as a converter lists them.</span></span><input type="checkbox" id="s_remotekeys"></label>
+</section>
 <section id="recognition-row" hidden>
   <h2 data-t="showing">What it shows</h2>
   <label class="switch"><span class="grow"><span data-t="recognition">Recognise the music</span><br><span class="sub" id="recognition-hint"></span></span><input type="checkbox" id="recognition"></label>
@@ -316,6 +324,12 @@ const TEXT = {
     mlIcon: "Icon on other products",
     mlIconHint: "What a Beosound Moment and other products draw for this one. Automatic follows the machine behind it.",
     iconAuto: "Automatic (%s)", iconNone: "None",
+    trying: "For trying out",
+    tryingHint: "What other products are told the product is. For finding out what a product of B&O's own needs to show it well; the first choice of each is the usual one.",
+    nlIdentity: "Other products see it as",
+    nlIdentityHint: "As a converter it is known by another number, so the app cannot show it in a group with other products, and it joins the network as a new product.",
+    nlChoices: { "product": "The product the app sees", "nlml-converter": "BeoLink Converter NL/ML" },
+    remoteKeys: "List its sources with their remote keys", remoteKeysHint: "CD and RADIO, as a converter lists them.",
     network: "Other products", beolink: "Offer the music to other products",
     beolinkHint: "Other products can play what this one plays.",
     listenSetting: "Play other products' music", listenHint2: "This product can join what another one plays.",
@@ -371,6 +385,12 @@ const TEXT = {
     mlIcon: "Ikon på andre produkter",
     mlIconHint: "Det en Beosound Moment og andre produkter viser for denne. Automatisk følger maskinen bag den.",
     iconAuto: "Automatisk (%s)", iconNone: "Intet",
+    trying: "Til afprøvning",
+    tryingHint: "Hvad andre produkter får at vide, at produktet er. Til at finde ud af, hvad B&O's egne produkter skal have for at vise det godt; det første valg i hver er det sædvanlige.",
+    nlIdentity: "Andre produkter ser det som",
+    nlIdentityHint: "Som converter kendes det under et andet nummer, så appen ikke kan vise det i en gruppe med andre produkter, og det melder sig ind i netværket som et nyt produkt.",
+    nlChoices: { "product": "Det produkt, appen ser", "nlml-converter": "BeoLink Converter NL/ML" },
+    remoteKeys: "Vis kilderne med deres fjernbetjeningstaster", remoteKeysHint: "CD og RADIO, som en converter viser dem.",
     network: "Andre produkter", beolink: "Tilbyd musikken til andre produkter",
     beolinkHint: "Andre produkter kan spille det, denne spiller.",
     listenSetting: "Spil andre produkters musik", listenHint2: "Dette produkt kan lytte med på et andet.",
@@ -971,6 +991,8 @@ function fillSettings(j) {
   $("s_beolink").checked = by.BEO_BEOLINK.value;
   $("s_listen").checked = by.BEO_LISTEN.value;
   $("s_enrol").checked = by.BEO_ENROL.value;
+  fillSelect("s_nlidentity", by.BEO_NL_IDENTITY, c => T.nlChoices[c] || c);
+  $("s_remotekeys").checked = by.BEO_REMOTE_KEYS.value;
   fillSelect("s_speaker", by.BEO_SPEAKER_DEVICE, c => c ? c.replace(/^plughw:CARD=([^,]+).*/, "$1") : T.none);
   fillSelect("s_loglevel", by.BEO_LOG_LEVEL, c => c);
   if (j.restartPending) $("m_settings").textContent = T.restartWaiting;
@@ -991,6 +1013,8 @@ $("saveSettings").onclick = async () => {
     BEO_NAME: $("s_name").value, BEO_PRODUCT: $("s_product").value, BEO_ML_ICON: $("s_icon").value,
     BEO_BEOLINK: $("s_beolink").checked, BEO_LISTEN: $("s_listen").checked,
     BEO_ENROL: $("s_enrol").checked,
+    BEO_NL_IDENTITY: $("s_nlidentity").value,
+    BEO_REMOTE_KEYS: $("s_remotekeys").checked,
     BEO_SPEAKER_DEVICE: $("s_speaker").value, BEO_LOG_LEVEL: $("s_loglevel").value } });
   if (r.settings) fillSettings(r);
   said(r);

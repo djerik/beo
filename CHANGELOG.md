@@ -5,6 +5,52 @@ the application share one version.
 
 ## Unreleased
 
+### Added
+
+- **What the other products are told can be tried from the page.** Under
+  Settings, *For trying out* makes the product a BeoLink Converter NL/ML to
+  the other products and lists its sources with their remote keys, for
+  finding out what a product with a fixed list of icons needs to draw it.
+  Each is off unless chosen.
+
+### Changed
+
+- **The icon goes where a converter puts it.** The classic product other
+  products draw is now also named in the product's `_beoremote` record, where
+  a BeoLink Converter NL/ML names it, not only in `/BeoDevice`.
+- **Music recognition is installed on every product.** The installer puts
+  Shazam's library in place whether recognition is on or not, so the
+  product's page can switch it on without installing again; nothing is sent
+  to Shazam until it is switched on.
+
+### Fixed
+
+- **A disc without a name no longer begins with a dash on a screen.** A
+  screen that shows the artist, a dash and the album showed the dash and
+  then the disc; the disc now stands where the artist would.
+- **A speaker listening to another product asks for what it missed.** A
+  datagram lost on the way is asked for again at once, and played in its
+  place when it comes, instead of leaving a gap in the sound.
+- **A speaker the product cannot stream to is told so.** When the stream to
+  a speaker cannot be started, the speaker is refused and let go, instead of
+  being told yes and left in silence; the other speakers play on.
+- **Every telegram in a burst from the machine is read.** Two telegrams with
+  stray bytes between them both come through, at once, instead of only the
+  last one, or none until the buffer filled.
+- **A disc put back in an empty tray is seen.** A tray the machine reported
+  empty is no longer taken as empty once that disc plays.
+- **Other products see the product's real volume.** A source that shows the
+  volume of each speaker in its group was told a fixed level; it is now told
+  the level, mute and top the product has, also when it reads the
+  product's BeoZone surface, where it can now also set the volume and start,
+  pause or skip the music.
+- **The app catches up with the machine.** A command the app showed at once
+  but the machine never carried out no longer leaves the app showing it until
+  the machine next changes: the machine's next report puts the app right.
+- **The app finds the product again after a network drop.** When the
+  product comes back on the network, or gets another address, it announces
+  itself anew, so the app reconnects instead of holding on to the old one.
+
 ## 0.4.3 — 2026-12-16
 
 ### Added

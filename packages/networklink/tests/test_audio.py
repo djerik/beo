@@ -292,3 +292,10 @@ def test_a_capture_that_ends_by_itself_starts_again(monkeypatch, caplog):
     capture.stop()
     assert len(spawned) >= 2 and all(len(b) == payload for b in blocks)
     assert "Input/output error" in caplog.text
+
+
+def test_a_block_that_comes_late_is_played_in_its_place():
+    p = AlsaPlayback()
+    for t in (1, 2, 4, 5, 3):
+        p.write(SimpleNamespace(device_ns=t, pcm=bytes([t])))
+    assert [p.q.get_nowait()[2] for _ in range(5)] == [b"\x01", b"\x02", b"\x03", b"\x04", b"\x05"]

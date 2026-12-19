@@ -31,7 +31,7 @@ from beo.networklink.discovery import Peer
 from beo.networklink.fps import AudioFormat, OffsetPtpClock, MonotonicClock, RATE_HZ
 from beo.product.identity import ProductIdentity
 from beo.networklink.sources import (Catalog, Experience, NowPlaying, SOURCES, STANDARD_SOURCES,
-                                     SourceDescriptor, StoredMusic, Volume)
+                                     SourceDescriptor, StoredMusic)
 from beo.networklink.roles.source import SourceRole
 
 log = logging.getLogger("beo-adapter.streaming")
@@ -102,12 +102,13 @@ class BeolinkOut:
         if not self.playable:
             raise ValueError("none of the product's sources can be played to a listener: %s"
                              % ", ".join(s.key for s in self.sources))
-        self.ident = ProductIdentity.from_jid(jid, name, mac or facade.MAC, product_type=product_type)
+        self.ident = ProductIdentity.from_jid(jid, name, mac or facade.MAC, product_type=product_type,
+                                              proxy_ml_type=facade.PROXY_ML_TYPE)
         self.fmt = AudioFormat(RATE_HZ)         # the ADC delivers the link's one rate directly
         self.tone = tone
         self.capture = None if tone else Fanout(AlsaCapture(device, self.fmt))
         self.role = SourceRole(self.ident, Catalog(self.sources), clock or make_clock(),
-                               volume_provider=lambda: Volume(),
+                               volume_provider=facade.beolink_volume,
                                on_listener_joined=self._joined,
                                on_listener_left=self._left,
                                experience_provider=self._playing_now,
@@ -413,8 +414,11 @@ class BeolinkOut:
         return StoredMusic(name=heard.get("title") or ("Track %d" % track if track else ""),
                            duration=facade.TRACK_SECONDS,
                            track_id="cd%s-%s" % (cd, track) if cd and track else "",
-                           artist=heard.get("artist") or "",
-                           album=heard.get("album") or ("CD %s" % cd if cd else ""),
+                           # A screen shows the artist, a dash and the album; an
+                           # unnamed disc goes where the artist would, so the
+                           # line does not begin with the dash.
+                           artist=heard.get("artist") or ("CD %s" % cd if cd else ""),
+                           album=heard.get("album") or "",
                            image_url=heard.get("cover") or "")
 
     def progress(self) -> None:

@@ -74,7 +74,7 @@ class FakeSession:
         self.log.append(("result", st.id, inner))
 
     def error(self, st, condition="feature-not-implemented"):
-        self.log.append(("error", st.id))
+        self.log.append(("error", st.id, condition))
 
     def push(self, n):
         self.log.append(("push", n))
@@ -435,3 +435,53 @@ def test_a_peer_that_asks_what_plays_is_told_the_machines_source_while_nobody_li
     assert role._handle(lis, ask) and "<identifier>linein</identifier>" in log[-1][2]
     role.experience_provider = lambda: None
     assert role._handle(lis, ask) and "<list></list>" in log[-1][2]
+
+
+class BrokenFps(FakeFps):
+    def start(self, source):
+        raise OSError("no route to host")
+
+
+def test_a_connect_whose_stream_cannot_start_is_refused():
+    log = []
+    role, session = make_role(log)
+    role.fps_factory = lambda *a, **kw: BrokenFps(log, *a, **kw)
+    from beo.networklink.sources import Experience
+    role.experience = Experience(SOURCES["beoradio"], IDENT.full_jid())
+    lis = Listener(PEER, session, Audio())
+    assert role._handle(lis, connect_stanza()) is True
+    assert ("error", "156", "resource-constraint") in log
+    assert not any(e[0] == "result" for e in log)
+    assert not lis.streaming.is_set() and lis.fps is None and lis.connection_id == 0
+    # whoever waits for the stream gives up at once instead of sitting out the timeout
+    import time
+    t0 = time.monotonic()
+    assert role._settle(lis, role.experience, 5.0) is False
+    assert time.monotonic() - t0 < 1.0
+
+
+def test_a_refused_listener_is_taken_off_and_the_others_keep_streaming():
+    import time
+    from beo.networklink.sources import Experience
+    log = []
+    role, session = make_role(log)
+    role.experience = Experience(SOURCES["beoradio"], IDENT.full_jid())
+    other_peer = Peer("1111.2222222.33333333@products.example", "192.0.2.20", "Other")
+    other_log = []
+    other = Listener(other_peer, FakeSession(other_log), Audio())
+    role._listeners[other_peer.jid] = other
+    role._handle(other, connect_stanza())
+    other.joined = True
+    other.fps.stop = lambda: other_log.append(("fps.stop",))
+    lis = Listener(PEER, session, Audio())
+    lis.joined = True
+    role._listeners[PEER.jid] = lis
+    role.fps_factory = lambda *a, **kw: BrokenFps(log, *a, **kw)
+    assert role._handle(lis, connect_stanza()) is True
+    end = time.monotonic() + 2
+    while role.listener(PEER.jid) is not None and time.monotonic() < end:
+        time.sleep(0.01)
+    assert role.listener(PEER.jid) is None
+    assert role.listener(other_peer.jid) is other
+    assert other.streaming.is_set() and other.fps is not None
+    assert ("fps.stop",) not in other_log

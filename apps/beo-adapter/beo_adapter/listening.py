@@ -144,6 +144,7 @@ class BeolinkIn:
         self.dial = [ip for ip in dial if ip]
         ip = own_ip()
         self.role = ListenerRole(ident, ip, catalog=catalog,
+                                 volume_provider=facade.beolink_volume,
                                  on_started=self._started, on_stopped=self._stopped,
                                  on_refused=self._refused, on_notification=self._notified)
         # The product's own source side: a product that has borrowed one of

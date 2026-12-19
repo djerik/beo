@@ -85,7 +85,7 @@ def source_entry(src: SourceDescriptor, ident: ProductIdentity, index: int) -> s
         item("IrCode#1" if i == 0 else "IrCode#1_%d" % i,
              item("Format#1", data=m.format), item("Unit#1", data=m.unit),
              item("Command#1", data=m.command))
-        for i, m in enumerate(src.ir_mapping))
+        for i, m in enumerate(src.keys))
     return item(
         src.beocore_identifier,
         item("Name#1", data=src.name),

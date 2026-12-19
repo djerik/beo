@@ -585,28 +585,28 @@ EOF
 fi
 
 echo "== music recognition"
-# Off unless the configuration asks for it, since snippets of the machine's
-# sound go to Shazam. shazamio needs numpy and more, so it lives in an
-# environment of its own that only the recognizer runs.
+# Put in place whether or not it is on, so the product's page can switch it
+# on later; nothing goes to Shazam until it is. shazamio needs numpy and
+# more, so it lives in an environment of its own that only the recognizer
+# runs.
+RECENV=/opt/beo/recognition
+missing=""
+dpkg -s python3-venv >/dev/null 2>&1 || missing="$missing python3-venv"
+# numpy's wheels for this board load OpenBLAS from the system.
+dpkg -s libopenblas0 >/dev/null 2>&1 || missing="$missing libopenblas0"
+if [ -n "$missing" ]; then
+  echo "   installing:$missing"
+  sudo apt-get install -y -q $missing
+fi
+if ! sudo "$RECENV/bin/python" -c "import shazamio" 2>/dev/null; then
+  echo "   putting shazamio in $RECENV"
+  { sudo python3 -m venv "$RECENV" && sudo "$RECENV/bin/pip" install -q shazamio; } \
+    || echo "   could not install it: the product runs, without naming what plays"
+fi
 RECOGNITION=$(sed -n "s/^BEO_RECOGNITION=//p" "$CONF" | tail -1)
 case "$RECOGNITION" in
-  1|on|yes|true)
-    RECENV=/opt/beo/recognition
-    missing=""
-    dpkg -s python3-venv >/dev/null 2>&1 || missing="$missing python3-venv"
-    # numpy's wheels for this board load OpenBLAS from the system.
-    dpkg -s libopenblas0 >/dev/null 2>&1 || missing="$missing libopenblas0"
-    if [ -n "$missing" ]; then
-      echo "   installing:$missing"
-      sudo apt-get install -y -q $missing
-    fi
-    if ! sudo "$RECENV/bin/python" -c "import shazamio" 2>/dev/null; then
-      echo "   putting shazamio in $RECENV"
-      { sudo python3 -m venv "$RECENV" && sudo "$RECENV/bin/pip" install -q shazamio; }         || echo "   could not install it: the product runs, without naming what plays"
-    fi
-    echo "   on, through $RECENV" ;;
-  *)
-    echo "   off; BEO_RECOGNITION=on in $CONF names what the machine plays" ;;
+  1|on|yes|true) echo "   on, through $RECENV" ;;
+  *) echo "   off; the product's page switches it on" ;;
 esac
 
 echo "== Beoremote One"

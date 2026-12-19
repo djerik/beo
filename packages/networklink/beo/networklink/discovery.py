@@ -182,14 +182,16 @@ class Announcement:
         """(type, instance, port, txt) for the four services, in order."""
         jid = self.ident.full_jid()
         name = self.ident.name
+        remote = {"assoc": "", "item": str(self.ident.item_no), "jid": jid,
+                  "mac": self.ident.mac, "name": name, "productType": self.product_type,
+                  "services": SERVICES, "type": str(self.ident.type_no)}
+        if self.ident.proxy_ml_type:
+            remote["proxyMasterLinkType"] = self.ident.proxy_ml_type
         return [
             ("_beocore._tcp.local.", jid, 5222,
              {"hash": "sha-1", "jid": jid, "name": name, "node": "beocore",
               "txtvers": "1", "ver": self.caps_ver}),
-            ("_beoremote._tcp.local.", name, 8080,
-             {"assoc": "", "item": str(self.ident.item_no), "jid": jid,
-              "mac": self.ident.mac, "name": name, "productType": self.product_type,
-              "services": SERVICES, "type": str(self.ident.type_no)}),
+            ("_beoremote._tcp.local.", name, 8080, remote),
             ("_http._tcp.local.", name, 80, {}),
             ("_beo_settings._tcp.local.", name, 80, {}),
         ]

@@ -88,6 +88,7 @@ class MlBridge(facade.MlBackend):
     def start(self) -> None:
         self.bus.start()
         self.player.on_state_changed.append(self._state_changed)
+        self.player.agrees = self._product_agrees
         self.player.start()
         if self.source_center:
             self.source_center.on_standby.append(self._network_source_left)
@@ -327,6 +328,20 @@ class MlBridge(facade.MlBackend):
             self.on_network_source_left()
 
     # ---- machine -> app ---------------------------------------------------
+    def _product_agrees(self, state: MusicSystemState) -> bool:
+        source = self.profile.source_coded(state.source)
+        if source is None or state.play_state in (PlayState.STANDBY, PlayState.UNKNOWN):
+            return True
+        active = facade._active
+        if source is not self.profile.main:
+            return active["source"] == source.key
+        if active["source"] is not None:
+            return False
+        if self.profile.discs is None or state.disc is None:
+            return True
+        return (active["cd"] == state.disc and (state.track is None or active["track"] == state.track)
+                and active["state"] == STATE_NAME.get(state.play_state, "stopped"))
+
     def _state_changed(self, old: MusicSystemState, new: MusicSystemState) -> None:
         if new.play_state == PlayState.STANDBY and old.play_state != PlayState.STANDBY:
             # Bounded, so that a selection the machine never answers does not

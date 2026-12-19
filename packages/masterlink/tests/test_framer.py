@@ -117,3 +117,23 @@ def test_cut_telegram_right_after_a_whole_one():
     first, second = "c2c1010a7a00001100021b00", "c2c1010aa100001100024200"
     out = replay(cut(first, [], 17.523) + cut(second, [2], 17.543))
     assert [t.hex for t in out] == [first, second]
+
+
+def test_every_telegram_in_a_burst_is_kept_and_the_junk_between_them_dropped():
+    a = bytes.fromhex("8001015e000000140001f500")
+    b = bytes.fromhex("c106010b000000080001dc00")
+    fr = Framer()
+    out = fr.feed(b"\x05" + a + b"\xf2\x99" + b + b"\x01\x02\x03", 0.0)
+    out += fr.flush(0.010)
+    # no waiting for the buffer to fill up: the burst is cut at its silence
+    assert [t.raw for t in out] == [a, b]
+    assert fr.dropped_bytes == 6
+
+
+def test_a_buffer_that_never_parses_is_given_up_and_counted():
+    fr = Framer(max_age_s=0.5)
+    out = fr.feed(b"\xc1\x02\x03", 0.0)
+    out += fr.flush(0.010)
+    assert out == [] and fr.dropped_bytes == 0      # could still be the head of an echo
+    out += fr.flush(0.600)
+    assert out == [] and fr.dropped_bytes == 3

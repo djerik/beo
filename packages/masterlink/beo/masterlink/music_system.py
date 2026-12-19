@@ -111,6 +111,11 @@ class MusicSystem:
         self.digit_gap_s = digit_gap_s                  # between Goto digits
         self.state = MusicSystemState()
         self.on_state_changed: List[StateCallback] = []
+        # Whether what the product shows matches this state. An app command is
+        # shown at once, before the machine has done it; one it never does
+        # leaves the product apart from the machine, so a status that repeats
+        # is told again while the two disagree.
+        self.agrees: Callable[[MusicSystemState], bool] = lambda state: True
         self.on_nak: List[Callable[[bytes], None]] = []
         self.last_nak: Optional[bytes] = None
         self._display_buf = ""
@@ -166,21 +171,24 @@ class MusicSystem:
                     self._set(replace(st, source=si.source, empty_discs=st.empty_discs | {si.disc},
                                       play_state=si.state))
                 return
+            # Any other status from a disc marked empty means a disc is in that
+            # tray now, even when it repeats the status from before it was
+            # marked: that repeat is the only word the disc's return may get.
+            empty = st.empty_discs - ({si.disc} if si.disc is not None else set())
             key = (si.disc, si.track, si.state)
-            if key == self._last_key and si.is_echo:
+            if key == self._last_key and si.is_echo and empty == st.empty_discs:
                 return                                  # the 0.1 s echo
             self._last_key = key
             new = replace(st, source=si.source, disc=si.disc,
                           track=st.track if si.track is None else si.track,
-                          play_state=si.state,
-                          empty_discs=st.empty_discs - ({si.disc} if si.disc is not None else set()))
+                          play_state=si.state, empty_discs=empty)
         else:
             new = replace(st, source=si.source, play_state=si.state)
         self._set(new)
 
     def _set(self, new: MusicSystemState) -> None:
         old = self.state
-        if new == old:
+        if new == old and self.agrees(new):
             return
         self.state = new
         for fn in list(self.on_state_changed):

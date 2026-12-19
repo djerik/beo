@@ -58,6 +58,22 @@ def _ir(*items: Tuple[int, int, int]) -> Tuple[IrMapping, ...]:
     return tuple(IrMapping(*i) for i in items)
 
 
+# The keys a remote selects a classic product's own sources with, by slot, as
+# a converter in front of one lists them. Given to a source that has none of
+# its own only when the product is set to.
+SLOT_KEYS: Dict[str, Tuple[IrMapping, ...]] = {
+    "CD": _ir((0, 0, 146), (11, 0, 146)),
+    "RADIO": _ir((0, 0, 129), (11, 0, 129)),
+}
+_slot_keys = False
+
+
+def give_slot_keys(on: bool) -> None:
+    """Whether a source with no keys of its own is given its slot's."""
+    global _slot_keys
+    _slot_keys = bool(on)
+
+
 @dataclass(frozen=True)
 class SourceDescriptor:
     """One source as the catalogue and the status bodies describe it.
@@ -94,8 +110,15 @@ class SourceDescriptor:
         return "2" if self.category == "RADIO" else "3"
 
     @property
+    def keys(self) -> Tuple[IrMapping, ...]:
+        """The remote keys that select the source."""
+        if self.ir_mapping or not _slot_keys:
+            return self.ir_mapping
+        return SLOT_KEYS.get(self.beocore_identifier, ())
+
+    @property
     def ir(self) -> str:
-        return ir_xml(self.ir_mapping)
+        return ir_xml(self.keys)
 
     def named(self, name: str) -> "SourceDescriptor":
         """The same source under the name a product gives it."""

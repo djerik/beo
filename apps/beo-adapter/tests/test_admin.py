@@ -155,3 +155,22 @@ def test_enrolling_follows_listening_unless_it_says_otherwise():
     assert not admin.enrol_on("", "") and not admin.enrol_on("", "off")
     assert not admin.enrol_on("0", "on"), "a test instance stays out"
     assert admin.enrol_on("1", "off")
+
+
+def test_what_the_other_products_are_told_is_a_setting(tmp_path, monkeypatch):
+    env = admin.read_env(str(env_file(tmp_path)))
+    monkeypatch.setattr(admin, "sound_cards", lambda: CARDS)
+    monkeypatch.setattr(admin, "product_types", lambda: {"beolab-8": "Beolab 8", "beolab-28": "Beolab 28"})
+    shown = {s["key"]: s for s in admin.settings(env)}
+    assert shown["BEO_NL_IDENTITY"]["value"] == "product"
+    assert shown["BEO_REMOTE_KEYS"]["value"] is False
+    assert admin.changes_for({"BEO_NL_IDENTITY": "nlml-converter", "BEO_REMOTE_KEYS": True}, env) == {
+        "BEO_NL_IDENTITY": "nlml-converter", "BEO_REMOTE_KEYS": "on"}
+    with pytest.raises(ValueError):
+        admin.changes_for({"BEO_NL_IDENTITY": "beolab-8"}, env)
+
+
+def test_the_identity_the_configuration_asks_for():
+    assert admin.networklink_identity({}) == ("", "", "")
+    assert admin.networklink_identity({"BEO_NL_IDENTITY": "nlml-converter"}) == (
+        "1790", "1179011", "BEOLINK_CONVERTER_NL_ML")

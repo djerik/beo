@@ -55,9 +55,10 @@ configuration written before this setting existed has no such line, and a bus
 is then taken to have a BeoSound 9000 on it.
 
 `BEO_ML_ICON` is the classic product other products draw for this one, a
-Beosound Moment among them. It is sent as `proxyMasterLinkType` in
-`/BeoDevice`, the field a BeoLink Converter NL/ML sends for its own "Icon shown
-in Apps"; the product type, type and item number stay as they are. Left empty
+Beosound Moment among them. It is sent as `proxyMasterLinkType` in the
+`_beoremote` record and in `/BeoDevice`, the field a BeoLink Converter NL/ML
+sends for its own "Icon shown in Apps"; the product type, type and item number
+stay as they are. Left empty
 it follows `BEO_MACHINE`, `none` sends no icon, and `bs9000`, `bc2`, `bs5`,
 `bs4` or `bs3000` names one. `BEOSOUND_9000` and `BEOCENTER_2` have been read
 off a converter; the other three follow their pattern and have not. A
@@ -96,14 +97,14 @@ held are kept in `/var/lib/beo/recognition.json` (`BEO_RECOGNITION_CACHE`),
 so a disc played again is named the moment a track begins and confirmed by
 a single snippet; after the product was switched off that is only taken as
 expected, since discs may have been changed. The installer puts Shazam's library in
-`/opt/beo/recognition` when the setting is on.
+`/opt/beo/recognition` whether the setting is on or not; nothing is sent
+until it is.
 
 The product's page switches recognition on and off under Settings, at once
 and without a restart. That choice is kept in `/etc/beo/recognition`
 (`BEO_RECOGNITION_FILE`) and goes before `BEO_RECOGNITION`, which then only
 says what a new product starts with. The page can switch it on only where
-the installer has put Shazam's library, so on a product installed with the
-setting off, set it on and install again first.
+the installer has put Shazam's library.
 
 What the machine's display is sent is chosen under Settings too, at once:
 where it plays then the artist and title, or where it plays alone (the disc
@@ -137,6 +138,23 @@ and skips it with its own keys. It changes a document every product holds,
 and only so far: it adds this product's entry if there is none, sends the
 entry again when it no longer says what the product writes, and never removes
 anything.
+
+Two settings are for trying what another product needs to show this one
+well; the product's page has them under *For trying out*, and each takes
+effect at the next start. Left out, each is what the product has always been.
+
+`BEO_NL_IDENTITY` is what the other products are told the product is.
+`product`, the default, is the product the app sees. `nlml-converter` is a
+BeoLink Converter NL/ML: type 1790, item 1179011, product type
+`BEOLINK_CONVERTER_NL_ML`, in the `_beoremote` record, `/BeoDevice` and every
+BeoZone answer. A product that knows only the products of its own day may draw
+a converter where it draws nothing for a newer type. The jid changes with it,
+so the product joins the shared configuration as a new product, the entry
+under the old jid stays, and the app, which still knows the product by the
+old jid, cannot show it in a group.
+
+`BEO_REMOTE_KEYS=on` lists the CD and RADIO sources with the remote keys that
+select them, CD and RADIO in both remote formats, as a converter lists them.
 
 `BEO_PLAYBACK_DEVICE` is the sound card output that feeds the machine, and
 `BEO_CAPTURE_DEVICE` the input its sound is captured from. `hw:0,0` is the

@@ -119,6 +119,25 @@ def sound_cards(path: str = "/proc/asound/cards") -> List[str]:
         return []
 
 
+# What the other products may be told the product is, for trying which of
+# them a product with a fixed list of icons draws: (type number, item number,
+# product type), empty for the app's own. A converter is known to every
+# product, but its jid is not the one the app knows, so the app cannot show
+# the product in a group while it is one.
+NETWORKLINK_IDENTITIES: Dict[str, tuple] = {
+    "product": ("", "", ""),
+    "nlml-converter": ("1790", "1179011", "BEOLINK_CONVERTER_NL_ML"),
+}
+
+
+def networklink_identity(env: Dict[str, str]) -> tuple:
+    """(type number, item number, product type) the configuration asks the
+    other products be told; empty fields keep the app's."""
+    kind = env.get("BEO_NL_IDENTITY", "").strip().lower() or "product"
+    numbers = NETWORKLINK_IDENTITIES.get(kind, NETWORKLINK_IDENTITIES["product"])
+    return numbers
+
+
 def product_types() -> Dict[str, str]:
     """The product types the app knows, by key, with the names it shows."""
     from beo.mozart.profile import MOZART_TYPES
@@ -146,6 +165,7 @@ def settings(env: Optional[Dict[str, str]] = None, *, cards: Optional[List[str]]
     types = product_types() if types is None else types
     speaker = env.get("BEO_SPEAKER_DEVICE", "")
     product = env.get("BEO_PRODUCT", "") or "beolab-8"
+    nl = env.get("BEO_NL_IDENTITY", "").strip().lower() or "product"
     return [
         {"key": "BEO_NAME", "kind": "text", "value": env.get("BEO_NAME", "")},
         {"key": "BEO_PRODUCT", "kind": "choice", "value": product,
@@ -156,6 +176,10 @@ def settings(env: Optional[Dict[str, str]] = None, *, cards: Optional[List[str]]
         {"key": "BEO_LISTEN", "kind": "bool", "value": listen_on(env.get("BEO_LISTEN", ""))},
         {"key": "BEO_ENROL", "kind": "bool",
          "value": enrol_on(env.get("BEO_ENROL", ""), env.get("BEO_LISTEN", ""))},
+        {"key": "BEO_NL_IDENTITY", "kind": "choice", "value": nl,
+         "choices": list(NETWORKLINK_IDENTITIES) if nl in NETWORKLINK_IDENTITIES
+         else [nl] + list(NETWORKLINK_IDENTITIES)},
+        {"key": "BEO_REMOTE_KEYS", "kind": "bool", "value": said_on(env.get("BEO_REMOTE_KEYS"))},
         {"key": "BEO_SPEAKER_DEVICE", "kind": "choice", "value": speaker,
          "choices": [""] + (cards if not speaker or speaker in cards else [speaker] + cards)},
         {"key": "BEO_LOG_LEVEL", "kind": "choice",

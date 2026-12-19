@@ -85,6 +85,9 @@ class ProductIdentity:
     product_type: str = ""
     host: str = ""
     host_prefix: str = ""
+    # The classic product a converter stands in front of, as its _beoremote
+    # record names it (BEOSOUND_9000, say); empty for any other product.
+    proxy_ml_type: str = ""
 
     def full_jid(self) -> str:
         """``<type>.<item>.<serial>@products.bang-olufsen.com``."""
@@ -108,7 +111,8 @@ class ProductIdentity:
     def from_jid(cls, jid: str, name: str, mac: str, *,
                  product_type: str = "",
                  host: Optional[str] = None,
-                 host_prefix: str = "") -> "ProductIdentity":
+                 host_prefix: str = "",
+                 proxy_ml_type: str = "") -> "ProductIdentity":
         """Build an identity from a jid, parsing type/item/serial out of it.
 
         The type and item numbers MUST agree with the jid: advertising
@@ -121,4 +125,5 @@ class ProductIdentity:
         type_no, item_no, serial = (int(p) for p in parts)
         return cls(jid=jid, name=name, mac=mac, type_no=type_no, item_no=item_no,
                    serial=serial, product_type=product_type,
-                   host=host or "", host_prefix=host_prefix)
+                   host=host or "", host_prefix=host_prefix,
+                   proxy_ml_type=proxy_ml_type)

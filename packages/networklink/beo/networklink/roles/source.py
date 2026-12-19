@@ -54,6 +54,7 @@ class Listener:
         self.streaming = threading.Event()
         self.disconnected = threading.Event()
         self.goodbye = threading.Event()        # the listener's own Disconnect has arrived
+        self.refused = threading.Event()        # its Connect was refused: no stream will come
         self.play_t0: Optional[float] = None
         self.position = 0
         self.joined = False
@@ -197,7 +198,7 @@ class SourceRole:
                     "accepted" if ok else "refused")
         if ok and self._settle(lis, exp, connect_timeout):
             return lis
-        if ok:
+        if ok and not lis.refused.is_set():
             log.error("%s never sent <Connect> — no stream to start", peer.name or peer.jid)
         self._drop(lis)
         return None
@@ -206,8 +207,10 @@ class SourceRole:
         """What follows the listener's Connect, once the stream runs: the
         renderer, the opening, the progress. False when no stream came."""
         peer = lis.peer
-        if not lis.streaming.wait(connect_timeout):
-            return False
+        end = time.monotonic() + connect_timeout
+        while not lis.streaming.wait(min(0.1, max(0.0, end - time.monotonic()))):
+            if lis.refused.is_set() or time.monotonic() >= end:
+                return False
         # The renderer is taken over AFTER the stream runs, not before:
         # the four stanzas follow the first audio, they do not precede it.
         try:
@@ -279,7 +282,8 @@ class SourceRole:
 
         def settle():
             if not self._settle(lis, exp, connect_timeout):
-                log.error("%s never sent <Connect> — no stream to start", peer.name or peer.jid)
+                if not lis.refused.is_set():
+                    log.error("%s never sent <Connect> — no stream to start", peer.name or peer.jid)
                 self._drop(lis)
 
         threading.Thread(target=settle, daemon=True,
@@ -449,7 +453,11 @@ class SourceRole:
             again = lis.connection_id > 0
             self._stop_fps(lis)
             switched = self._switch_to(st.tag("sourceId") or "")
-            self._start_fps(lis, host)
+            try:
+                self._start_fps(lis, host)
+            except Exception as e:
+                self._refuse(lis, st, e)
+                return True
             lis.connection_id += 1
             cid = session.peer_jid or self.our_jid
             session.result(st, StatusBuilder.connect_reply(cid))
@@ -584,6 +592,22 @@ class SourceRole:
         lis.play_t0 = time.time()
         lis.fps.start(lis.audio)
         lis.streaming.set()
+
+    def _refuse(self, lis: Listener, st: Stanza, why: Exception) -> None:
+        """A Connect whose stream could not be started. A listener told yes
+        with no stream behind it plays silence and keeps asking, so it is
+        refused and taken off; the other listeners keep their streams."""
+        log.error("could not start the stream to %s: %s — Connect refused", lis.jid, why)
+        self._stop_fps(lis)
+        lis.streaming.clear()
+        lis.refused.set()
+        lis.session.error(st, "resource-constraint")
+        if lis.joined:
+            # unexpand() waits for the listener's goodbye, which arrives on
+            # the thread that delivered this Connect.
+            threading.Thread(target=self.unexpand, args=(lis.peer,), daemon=True,
+                             name="networklink-refused-%s" % lis.peer.ip).start()
+        # A listener not yet joined is dropped by whoever waits for its stream.
 
     def _stop_fps(self, lis: Listener) -> None:
         fps, lis.fps = lis.fps, None
