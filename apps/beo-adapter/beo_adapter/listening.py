@@ -21,7 +21,9 @@ a copy, as every product does, and answers for the whole network from it.
 from __future__ import annotations
 
 import html
+import json
 import logging
+import os
 import re
 import threading
 from dataclasses import replace
@@ -32,7 +34,7 @@ from beo.networklink import configuration
 from beo.networklink.audio import AlsaPlayback
 from beo.networklink.beocore import Server
 from beo.networklink.discovery import advertiser, own_ip
-from beo.networklink.sources import Catalog, SOURCES
+from beo.networklink.sources import Catalog, SOURCES, STANDARD
 from beo.networklink.roles.listener import ListenerRole, Listening
 from beo.product.identity import ProductIdentity
 
@@ -40,6 +42,27 @@ log = logging.getLogger("beo-adapter.listening")
 
 REDIAL_S = 30.0
 ENROL_RETRY_S = 60.0
+
+# What the product last listened to, music and radio apart, so that a machine
+# that asks for N.MUSIC or N.RADIO by itself gets it again.
+LAST_LISTENED_FILE = os.environ.get("BEO_LAST_LISTENED_FILE", "/etc/beo/last-listened")
+RADIO, MUSIC = "radio", "music"
+
+
+def kind_of(source_key: str) -> str:
+    """Whether a source another product plays is a radio or music."""
+    known = STANDARD.get(source_key) or SOURCES.get(source_key)
+    return RADIO if known is not None and known.category == "RADIO" else MUSIC
+
+
+def read_last_listened(path: str = None) -> dict:
+    try:
+        with open(path or LAST_LISTENED_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return {k: tuple(v) for k, v in data.items()
+            if k in (RADIO, MUSIC) and isinstance(v, list) and len(v) == 2}
 
 
 def describe(status: str, fallback: str) -> tuple:
@@ -184,6 +207,10 @@ class BeolinkIn:
         self._lines: list = []
         if hasattr(machine, "on_network_source_left"):
             machine.on_network_source_left = self.leave
+        if hasattr(machine, "on_network_source_asked"):
+            machine.on_network_source_asked = self._machine_asks
+        self.last_listened = read_last_listened()
+        self._machine_out = None
         self._stop = threading.Event()
 
     def _serve(self, session) -> None:
@@ -353,9 +380,54 @@ class BeolinkIn:
     def leave(self) -> None:
         self.role.leave()
 
+    # ---- what the machine asks for --------------------------------------
+    def _machine_asks(self, source: str) -> None:
+        """The machine asks for N.MUSIC or N.RADIO by itself. What we listen
+        to goes into it; otherwise the source last listened to of that kind
+        is asked for again. With neither, its display says there is nothing."""
+        cur, outputs = self.role.current, self.outputs
+        if cur is not None and outputs is not None:
+            if self._machine_out is None:
+                threading.Thread(target=self._play_into_machine, args=(cur, outputs),
+                                 daemon=True, name="listening-machine").start()
+            return
+        kind = RADIO if source == "N.RADIO" else MUSIC
+        last = self.last_listened.get(kind)
+        if last is None:
+            log.warning("the machine asks for %s, and nothing has been listened to as %s",
+                        source, kind)
+            self.machine.network_source_empty(source)
+            return
+        threading.Thread(target=self._listen_again, args=(source, last), daemon=True,
+                         name="listening-again").start()
+
+    def _listen_again(self, source: str, last: tuple) -> None:
+        key, jid = last
+        ip = facade.peer_by_jid(jid).get("ipAddress")
+        if not ip:
+            log.warning("the machine asks for %s: %s is not on the network", source, jid)
+            self.machine.network_source_empty(source)
+            return
+        log.warning("the machine asks for %s: asking %s for %s again", source, jid, key)
+        if not self.role.borrow(ip, jid, key, jid):
+            log.warning("%s did not play %s to us", jid, key)
+            self.machine.network_source_empty(source)
+
+    def _remember(self, cur: Listening) -> None:
+        kind = kind_of(cur.source_key)
+        if self.last_listened.get(kind) == (cur.source_key, cur.source_jid):
+            return
+        self.last_listened[kind] = (cur.source_key, cur.source_jid)
+        try:
+            with open(LAST_LISTENED_FILE, "w", encoding="utf-8") as f:
+                json.dump({k: list(v) for k, v in self.last_listened.items()}, f)
+        except OSError as e:
+            log.warning("what was listened to is not kept: %s", e)
+
     # ---- what the role reports ------------------------------------------
     def _started(self, cur: Listening) -> None:
         log.warning("listening to %s from %s", cur.source_key, cur.source_jid)
+        self._remember(cur)
         self.playing = now_playing(cur.status)
         self.source_state = playback_state(cur.status) or "play"
         outputs = Outputs()
@@ -398,7 +470,8 @@ class BeolinkIn:
                       else "received and not played")
             return
         self._show_lines()
-        self._add(outputs, AlsaPlayback(self.device, now_ns=self.now_ns).start())
+        self._machine_out = AlsaPlayback(self.device, now_ns=self.now_ns).start()
+        self._add(outputs, self._machine_out)
 
     def _notified(self, kind: str, xml: str) -> None:
         """The source says what is playing again whenever it changes."""
@@ -429,6 +502,7 @@ class BeolinkIn:
             self.playing = None
         self.role.sink = None
         outputs, self.outputs = self.outputs, None
+        self._machine_out = None
         if outputs is not None:
             outputs.stop()
         # Not when another stream is already taking this one's place: the

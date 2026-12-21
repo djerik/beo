@@ -66,7 +66,7 @@ def test_a_disc_that_starts_is_told_as_the_source_with_what_plays():
     assert exp["listener"] == [own_jid()] and exp["source"]["linkable"] is True
     assert exp["source"]["sourceType"] == {"type": "CD"}
     music = told["NOW_PLAYING_STORED_MUSIC"]
-    assert music["album"] == "CD 3" and music["name"] == "Track 2"
+    assert music["artist"] == "CD 3" and music["name"] == "Track 2"
     assert told["PROGRESS_INFORMATION"]["state"] == "play"
 
 

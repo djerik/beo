@@ -95,6 +95,16 @@ pre.log { font-size: .7rem; line-height: 1.35; white-space: pre-wrap; word-break
 table.diag { width: 100%; border-collapse: collapse; font-size: .85rem; }
 table.diag td { padding: 4px 0; vertical-align: top; overflow-wrap: anywhere; }
 table.diag td:first-child { color: var(--muted); width: 38%; padding-right: 10px; }
+details.more summary { cursor: pointer; color: var(--muted); font-size: .9rem; margin-top: 14px; }
+details.more .field { margin-top: 14px; }
+.src { display: grid; grid-template-columns: auto 5.5rem 1fr; align-items: center; gap: 6px 10px; margin-top: 10px; }
+.src input[type=checkbox] { accent-color: var(--on); width: 20px; height: 20px; margin: 0; }
+.src .note { grid-column: 2 / 4; color: var(--muted); font-size: .75rem; margin-top: -4px; }
+.src .note:empty { display: none; }
+.beside label { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.beside input[type=checkbox] { accent-color: var(--on); width: 20px; height: 20px; margin: 0; }
+.rooms .room { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
+.rooms .room button { padding: 4px 10px; font-size: .85rem; }
 [hidden] { display: none !important; }
 </style>
 </head>
@@ -188,9 +198,31 @@ table.diag td:first-child { color: var(--muted); width: 38%; padding-right: 10px
   <label class="field" for="s_product" data-t="productType">Product type</label>
   <select id="s_product"></select>
   <p class="hint" data-t="productTypeHint">The app sees another product after a change, and has to be closed and opened again.</p>
-  <label class="field" for="s_icon" data-t="mlIcon">Icon on other products</label>
-  <select id="s_icon"></select>
-  <p class="hint" data-t="mlIconHint">What a Beosound Moment and other products draw for this one. Automatic follows the machine behind it.</p>
+  <label class="field" for="s_machine" data-t="machine">Behind it</label>
+  <select id="s_machine"></select>
+  <p class="hint" data-t="machineHint">The machine on Master Link. It chooses the icon and the sources; both can be changed under details.</p>
+  <label class="field" data-t="beside">Also on the bus</label>
+  <div class="beside" id="s_beside"></div>
+  <p class="hint" data-t="besideHint">A television adds its sources to the product's, its own switched on. A link room plays what its master sends it, and needs one on the bus.</p>
+  <div id="rooms-row" class="rooms" hidden>
+    <label class="field" data-t="rooms">Link rooms on the bus</label>
+    <div id="s_rooms"></div>
+    <p class="hint" id="s_roomsNote"></p>
+    <div class="actions"><button id="s_roomsSearch" data-t="roomsSearch">Search the bus</button></div>
+  </div>
+  <details class="more" id="s_details">
+    <summary data-t="details">Details: icon and sources</summary>
+    <label class="field" for="s_icon" data-t="mlIcon">Icon on other products</label>
+    <select id="s_icon"></select>
+    <p class="hint" data-t="mlIconHint">What a Beosound Moment and other products draw for this one. Automatic follows the machine behind it.</p>
+    <div id="sources-row" hidden>
+      <label class="field" data-t="sourcesHead">Sources</label>
+      <p class="hint" style="margin-top:0" data-t="sourcesHint">The sources the app and other products are offered, and their names. An empty name keeps the usual one. At least one must be on.</p>
+      <div class="src" id="s_sources"></div>
+      <p class="hint" id="s_discsHint"></p>
+      <div class="actions"><button id="s_sourcesReset" data-t="sourcesReset">As the machine has them</button></div>
+    </div>
+  </details>
 </section>
 <section>
   <h2 data-t="network">Other products</h2>
@@ -203,8 +235,13 @@ table.diag td:first-child { color: var(--muted); width: 38%; padding-right: 10px
   <p class="hint" style="margin-top:0" data-t="tryingHint">What other products are told the product is. For finding out what a product of B&amp;O's own needs to show it well; the first choice of each is the usual one.</p>
   <label class="field" for="s_nlidentity" data-t="nlIdentity">Other products see it as</label>
   <select id="s_nlidentity"></select>
-  <p class="hint" data-t="nlIdentityHint">As a converter it is known by another number, so the app cannot show it in a group with other products, and it joins the network as a new product.</p>
+  <p class="hint" data-t="nlIdentityHint">As a BeoLink Converter it is known by another number, so the app cannot show it in a group with other products, and it joins the network as a new product. Under the app's number only its description changes.</p>
   <label class="switch"><span class="grow"><span data-t="remoteKeys">List its sources with their remote keys</span><br><span class="sub" data-t="remoteKeysHint">CD and RADIO, as a converter lists them.</span></span><input type="checkbox" id="s_remotekeys"></label>
+  <label class="field" for="s_zonesources" data-t="zoneSources">Sources shown to a remote that asks as it asks a converter</label>
+  <select id="s_zonesources"></select>
+  <label class="field" for="s_disclabel" data-t="discLabel">A disc without a name is shown</label>
+  <select id="s_disclabel"></select>
+  <p class="hint" data-t="discLabelHint">Other products show the artist, a dash and the album.</p>
 </section>
 <section id="recognition-row" hidden>
   <h2 data-t="showing">What it shows</h2>
@@ -327,9 +364,35 @@ const TEXT = {
     trying: "For trying out",
     tryingHint: "What other products are told the product is. For finding out what a product of B&O's own needs to show it well; the first choice of each is the usual one.",
     nlIdentity: "Other products see it as",
-    nlIdentityHint: "As a converter it is known by another number, so the app cannot show it in a group with other products, and it joins the network as a new product.",
-    nlChoices: { "product": "The product the app sees", "nlml-converter": "BeoLink Converter NL/ML" },
+    nlIdentityHint: "As a BeoLink Converter it is known by another number, so the app cannot show it in a group with other products, and it joins the network as a new product. Under the app's number only its description changes.",
+    nlChoices: { "product": "The product the app sees", "nlml-converter-fields": "Converter, under the app's number",
+                 "nlml-converter": "BeoLink Converter NL/ML" },
     remoteKeys: "List its sources with their remote keys", remoteKeysHint: "CD and RADIO, as a converter lists them.",
+    zoneSources: "Sources shown to a remote that asks as it asks a converter",
+    zoneChoices: { "one": "One, for the discs", "slots": "One for each source of the machine" },
+    discLabel: "A disc without a name is shown",
+    discLabelHint: "Other products show the artist, a dash and the album.",
+    discChoices: { "artist": "As the artist: CD 2", "album": "As the album: CD 2", "none": "Not at all",
+                   "station": "As a radio station: CD 2" },
+    sourcesHead: "Sources",
+    sourcesHint: "The sources the app and other products are offered, and their names. An empty name keeps the usual one. At least one must be on.",
+    discsShown: "The app shows the discs to choose between.", menuShown: "The app shows the sources as a menu.",
+    discsChange: "That is a change: the app sees another product, which has to be set up in the app again.",
+    sourcesReset: "As the machine has them",
+    machine: "Behind it", machineNone: "Nothing (a plain speaker)",
+    machineHint: "The machine on Master Link. It chooses the icon and the sources; both can be changed under details.",
+    beside: "Also on the bus",
+    besideHint: "A television adds its sources to the product's, its own switched on. A link room plays what its master sends it, and needs one on the bus.",
+    rooms: "Link rooms on the bus",
+    roomsSearch: "Search the bus",
+    roomsSearching: "Asking every address on the bus; it takes about 15 seconds.",
+    roomsNone: "Nobody has answered yet. A search asks every address on the bus who is there.",
+    roomsOn: "Switch on to N.MUSIC",
+    roomsSent: "Sent. The room comes on and asks its master for N.MUSIC.",
+    roomsUntried: "Not yet tried on a link room.",
+    details: "Details: icon and sources",
+    srcNotOwn: "The machine has none of its own.", srcPlugged: "Plays when something is plugged into the machine.",
+    srcUnmeasured: "Its code has not been seen from a machine yet.",
     network: "Other products", beolink: "Offer the music to other products",
     beolinkHint: "Other products can play what this one plays.",
     listenSetting: "Play other products' music", listenHint2: "This product can join what another one plays.",
@@ -388,9 +451,35 @@ const TEXT = {
     trying: "Til afprøvning",
     tryingHint: "Hvad andre produkter får at vide, at produktet er. Til at finde ud af, hvad B&O's egne produkter skal have for at vise det godt; det første valg i hver er det sædvanlige.",
     nlIdentity: "Andre produkter ser det som",
-    nlIdentityHint: "Som converter kendes det under et andet nummer, så appen ikke kan vise det i en gruppe med andre produkter, og det melder sig ind i netværket som et nyt produkt.",
-    nlChoices: { "product": "Det produkt, appen ser", "nlml-converter": "BeoLink Converter NL/ML" },
+    nlIdentityHint: "Som BeoLink Converter kendes det under et andet nummer, så appen ikke kan vise det i en gruppe med andre produkter, og det melder sig ind i netværket som et nyt produkt. Under appens nummer ændres kun beskrivelsen.",
+    nlChoices: { "product": "Det produkt, appen ser", "nlml-converter-fields": "Converter, under appens nummer",
+                 "nlml-converter": "BeoLink Converter NL/ML" },
     remoteKeys: "Vis kilderne med deres fjernbetjeningstaster", remoteKeysHint: "CD og RADIO, som en converter viser dem.",
+    zoneSources: "Kilder vist for en fjernbetjening, der spørger som til en converter",
+    zoneChoices: { "one": "Én, til diskene", "slots": "Én for hver af maskinens kilder" },
+    discLabel: "En disk uden navn vises",
+    discLabelHint: "Andre produkter viser kunstneren, en streg og albummet.",
+    discChoices: { "artist": "Som kunstner: CD 2", "album": "Som album: CD 2", "none": "Slet ikke",
+                   "station": "Som radiostation: CD 2" },
+    sourcesHead: "Kilder",
+    sourcesHint: "De kilder, appen og andre produkter får tilbudt, og deres navne. Et tomt navn beholder det sædvanlige. Mindst én skal være slået til.",
+    discsShown: "Appen viser diskene at vælge imellem.", menuShown: "Appen viser kilderne som en menu.",
+    discsChange: "Det er en ændring: appen ser et andet produkt, som skal sættes op i appen igen.",
+    sourcesReset: "Som maskinen har dem",
+    machine: "Bag den", machineNone: "Ingenting (en almindelig højttaler)",
+    machineHint: "Maskinen på Master Link. Den vælger ikon og kilder; begge kan ændres under detaljer.",
+    beside: "Også på bussen",
+    besideHint: "Et fjernsyn lægger sine kilder til produktets, med sin egen slået til. Et linkrum spiller det, dets master sender, og kræver en master på bussen.",
+    rooms: "Linkrum på bussen",
+    roomsSearch: "Søg på bussen",
+    roomsSearching: "Spørger hver adresse på bussen; det tager omkring 15 sekunder.",
+    roomsNone: "Ingen har svaret endnu. En søgning spørger hver adresse på bussen, hvem der er der.",
+    roomsOn: "Tænd på N.MUSIC",
+    roomsSent: "Sendt. Rummet tænder og beder sin master om N.MUSIC.",
+    roomsUntried: "Endnu ikke prøvet på et linkrum.",
+    details: "Detaljer: ikon og kilder",
+    srcNotOwn: "Maskinen har ikke selv denne.", srcPlugged: "Spiller, når der er sluttet noget til maskinen.",
+    srcUnmeasured: "Dens kode er endnu ikke set fra en maskine.",
     network: "Andre produkter", beolink: "Tilbyd musikken til andre produkter",
     beolinkHint: "Andre produkter kan spille det, denne spiller.",
     listenSetting: "Spil andre produkters musik", listenHint2: "Dette produkt kan lytte med på et andet.",
@@ -954,7 +1043,7 @@ function show(v) {
   VIEWS.forEach(x => { $("v-" + x).hidden = x !== v; });
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.v === v));
   history.replaceState(null, "", v === "now" ? location.pathname : "#" + v);
-  if (v === "settings") { loadSettings(); loadRemotes(); }
+  if (v === "settings") { loadSettings(); loadRemotes(); loadRooms(); }
   if (v === "update") loadUpdate();
   if (v === "support") loadSupport();
   window.scrollTo(0, 0);
@@ -982,16 +1071,116 @@ function fillSelect(id, setting, label) {
     return o;
   }));
 }
+// The sources as rows: on, the remote's name for it, the owner's name. What
+// each machine would choose by itself comes along, so choosing another
+// machine starts the rows over from its choice.
+let sourceDefaults = {}, iconSetting = null;
+function fillSources(rows) {
+  $("sources-row").hidden = !rows.length;
+  $("s_sources").replaceChildren(...rows.flatMap(r => {
+    const box = document.createElement("input"), label = document.createElement("span"),
+          name = document.createElement("input"), note = document.createElement("span");
+    box.type = "checkbox"; box.checked = r.on; box.dataset.key = r.key; box.onchange = discsHint;
+    label.textContent = r.label;
+    name.type = "text"; name.maxLength = 24; name.value = r.name; name.placeholder = r.label;
+    name.dataset.key = r.key; name.setAttribute("aria-label", r.label);
+    note.className = "note";
+    note.textContent = [!r.has ? T.srcNotOwn : !r.default ? T.srcPlugged : "",
+                        r.measured ? "" : T.srcUnmeasured].filter(Boolean).join(" ");
+    return [box, label, name, note];
+  }));
+  discsHint();
+}
+// The app is shown discs for a machine that has them with CD on, and the
+// machine's sources as a menu otherwise. It takes a change between the two
+// for another product, so the page says so before it is saved.
+let shownDiscs = null, discMachines = [];
+function discsHint() {
+  const cd = $("s_sources").querySelector("input[type=checkbox][data-key='CD']");
+  const discs = discMachines.includes($("s_machine").value) && !!cd && cd.checked;
+  $("s_discsHint").textContent = shownDiscs === null ? "" : (discs ? T.discsShown : T.menuShown)
+    + (discs !== shownDiscs ? " " + T.discsChange : "");
+}
+function chosenSources() {
+  return [...$("s_sources").querySelectorAll("input[type=checkbox]")].map(b => ({
+    key: b.dataset.key, on: b.checked,
+    name: $("s_sources").querySelector("input[type=text][data-key='" + b.dataset.key + "']").value }));
+}
+// What else is on the bus: the sources follow the machine and these together.
+function fillBeside(setting) {
+  $("s_beside").replaceChildren(...setting.choices.map(c => {
+    const row = document.createElement("label"), box = document.createElement("input");
+    box.type = "checkbox"; box.dataset.key = c; box.checked = setting.value.includes(c);
+    box.onchange = () => fillSources(sourceDefaults[busKey()] || []);
+    row.append(box, document.createTextNode(setting.labels[c] || c));
+    return row;
+  }));
+}
+function chosenBeside() {
+  return [...$("s_beside").querySelectorAll("input:checked")].map(b => b.dataset.key);
+}
+function busKey() {
+  return $("s_machine").value + "+" + chosenBeside().sort().join(",");
+}
+// The link rooms on the bus: found by asking every address, switched on by
+// the key a gateway would send them.
+let roomsTimer = null;
+async function loadRooms() {
+  const j = await fetch("linkrooms").then(r => r.ok ? r.json() : null).catch(() => null);
+  $("rooms-row").hidden = !j || !j.bus;
+  if (!j || !j.bus) return;
+  $("s_roomsSearch").disabled = j.searching;
+  $("s_rooms").replaceChildren(...j.rooms.map(r => {
+    const row = document.createElement("div"), text = document.createElement("span");
+    row.className = "room";
+    text.textContent = "0x" + r.address.toString(16).padStart(2, "0") + " · " + r.kind;
+    row.append(text);
+    if (r.kind === "link room") {
+      const on = document.createElement("button");
+      on.textContent = T.roomsOn;
+      on.onclick = async () => {
+        const res = await post("linkrooms/on", { address: r.address, source: "N.MUSIC" });
+        $("s_roomsNote").textContent = res.ok ? T.roomsSent : T.notSaved.replace("%s", res.error || T.offline);
+      };
+      row.append(on);
+    }
+    return row;
+  }));
+  $("s_roomsNote").textContent = j.searching ? T.roomsSearching
+    : (j.rooms.length ? "" : T.roomsNone + " ") + T.roomsUntried;
+  clearTimeout(roomsTimer);
+  if (j.searching) roomsTimer = setTimeout(loadRooms, 2000);
+}
+$("s_roomsSearch").onclick = async () => { await post("linkrooms/search"); loadRooms(); };
+function fillIcon(machine, value) {
+  const auto = (iconSetting.auto || {})[machine] ?? iconSetting.labels[""];
+  fillSelect("s_icon", Object.assign({}, iconSetting, { value }),
+             c => c === "" ? T.iconAuto.replace("%s", auto || T.iconNone)
+                : c === "none" ? T.iconNone : iconSetting.labels[c] || c);
+}
+$("s_machine").onchange = () => {
+  fillSources(sourceDefaults[busKey()] || []);
+  discsHint();
+  fillIcon($("s_machine").value, $("s_icon").value);
+};
+$("s_sourcesReset").onclick = () => fillSources(sourceDefaults[busKey()] || []);
 function fillSettings(j) {
   const by = Object.fromEntries(j.settings.map(x => [x.key, x]));
   $("s_name").value = by.BEO_NAME.value;
   fillSelect("s_product", by.BEO_PRODUCT, c => by.BEO_PRODUCT.labels[c] || c);
-  fillSelect("s_icon", by.BEO_ML_ICON, c => c === "" ? T.iconAuto.replace("%s", by.BEO_ML_ICON.labels[""] || T.iconNone)
-                                       : c === "none" ? T.iconNone : by.BEO_ML_ICON.labels[c] || c);
+  fillSelect("s_machine", by.BEO_MACHINE, c => c === "none" ? T.machineNone : by.BEO_MACHINE.labels[c] || c);
+  fillBeside(by.BEO_BESIDE);
+  sourceDefaults = by.BEO_SOURCES.defaults;
+  shownDiscs = by.BEO_SOURCES.discs; discMachines = by.BEO_SOURCES.disc_machines;
+  fillSources(by.BEO_SOURCES.value);
+  iconSetting = by.BEO_ML_ICON;
+  fillIcon(by.BEO_MACHINE.value, iconSetting.value);
   $("s_beolink").checked = by.BEO_BEOLINK.value;
   $("s_listen").checked = by.BEO_LISTEN.value;
   $("s_enrol").checked = by.BEO_ENROL.value;
   fillSelect("s_nlidentity", by.BEO_NL_IDENTITY, c => T.nlChoices[c] || c);
+  fillSelect("s_zonesources", by.BEO_ZONE_SOURCES, c => T.zoneChoices[c] || c);
+  fillSelect("s_disclabel", by.BEO_DISC_LABEL, c => T.discChoices[c] || c);
   $("s_remotekeys").checked = by.BEO_REMOTE_KEYS.value;
   fillSelect("s_speaker", by.BEO_SPEAKER_DEVICE, c => c ? c.replace(/^plughw:CARD=([^,]+).*/, "$1") : T.none);
   fillSelect("s_loglevel", by.BEO_LOG_LEVEL, c => c);
@@ -1010,11 +1199,13 @@ function said(r) {
 }
 $("saveSettings").onclick = async () => {
   const r = await post("settings", { force: $("s_force").checked, settings: {
-    BEO_NAME: $("s_name").value, BEO_PRODUCT: $("s_product").value, BEO_ML_ICON: $("s_icon").value,
+    BEO_NAME: $("s_name").value, BEO_PRODUCT: $("s_product").value, BEO_MACHINE: $("s_machine").value,
+    BEO_BESIDE: chosenBeside(), BEO_ML_ICON: $("s_icon").value, BEO_SOURCES: chosenSources(),
     BEO_BEOLINK: $("s_beolink").checked, BEO_LISTEN: $("s_listen").checked,
     BEO_ENROL: $("s_enrol").checked,
     BEO_NL_IDENTITY: $("s_nlidentity").value,
     BEO_REMOTE_KEYS: $("s_remotekeys").checked,
+    BEO_ZONE_SOURCES: $("s_zonesources").value, BEO_DISC_LABEL: $("s_disclabel").value,
     BEO_SPEAKER_DEVICE: $("s_speaker").value, BEO_LOG_LEVEL: $("s_loglevel").value } });
   if (r.settings) fillSettings(r);
   said(r);

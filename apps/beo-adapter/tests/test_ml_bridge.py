@@ -94,6 +94,51 @@ def radio_status():
     return Telegram.parse(bytes(raw))
 
 
+def source_status(code, frm=0xC1):
+    raw = bytearray(STATUS)
+    raw[1], raw[10], raw[15], raw[21] = frm, code, 0x20, 0x02
+    raw[-2] = checksum(bytes(raw[:-2]))
+    return Telegram.parse(bytes(raw))
+
+
+def test_a_television_source_is_picked_on_the_video_master(monkeypatch):
+    from beo_adapter.machines import on_the_bus
+    machine = on_the_bus("bs9000", "beovision")[0]
+    facade._apply_profile(machine.profile())
+    monkeypatch.setattr(facade, "_active", dict(facade._active, source=None, state="stopped"))
+    monkeypatch.setattr(facade, "_power", {"value": "standby"})
+
+    class TvFake(Fake):
+        def send(self, tg):
+            self.sent.append(tg)
+            k = decode_beo4(tg)
+            if k and k[0] == Beo4.TV:
+                self.inject(source_status(0x0B, frm=0xC0))
+    fake = TvFake()
+    br = MlBridge(machine.bus_profile, transport=fake, source_center=False)
+    br.start()
+    br.select_source("TV")
+    assert wait(lambda: facade._active["source"] == "TV" and facade._power["value"] == "on")
+    first = fake.sent[0]
+    assert first.to == 0xC0
+    assert first.body[-5:] == bytes([0x00, 0x00, 0x00, 0x0B, Beo4.TV])
+    # a key while the television plays goes to it
+    br.press("skip")
+    assert wait(lambda: fake.sent[-1].to == 0xC0 and fake.sent[-1].body[-1] == Beo4.STEP_UP)
+
+
+def test_the_bus_taken_by_a_source_the_product_does_not_show_stops_the_product(monkeypatch):
+    monkeypatch.setattr(facade, "_active", dict(facade._active, cd=1, source=None, state="started"))
+    monkeypatch.setattr(facade, "_power", {"value": "on"})
+    stopped = []
+    monkeypatch.setattr(facade, "go_standby", lambda from_app=True: stopped.append(from_app))
+    fake = Fake()
+    br = MlBridge(BS9000, transport=fake, source_center=False)
+    br.start()
+    fake.inject(source_status(0x0B, frm=0xC0))
+    assert wait(lambda: stopped == [False])
+
+
 def test_the_radio_is_picked_with_its_key_and_shown_when_the_machine_says_so(monkeypatch):
     class RadioFake(Fake):
         def send(self, tg):
@@ -169,7 +214,7 @@ class Presses:
     def __init__(self):
         self.sent = []
 
-    def press(self, key, *, source=0x8D, dest=0x01, gap_s=None):
+    def press(self, key, *, source=0x8D, to=0xC1, dest=0x01, gap_s=None):
         self.sent.append((int(key), source, dest))
 
 
@@ -245,30 +290,21 @@ def test_the_default_volume_is_kept_and_is_where_a_machine_switched_on_stands(tm
         facade._volume.update(before)
 
 
-def test_a_machine_with_one_disc_plays_it_whichever_disc_the_app_picks(monkeypatch):
+def test_a_machine_shown_as_a_menu_reports_cd_as_a_menu_source(monkeypatch):
+    """With the app shown no discs, CD is one of the menu's sources, and the
+    machine on it is that source, not a disc."""
     from beo.masterlink.profiles import BS3000
-
-    class OneDisc(Fake):
-        def send(self, tg):
-            self.sent.append(tg)
-            k = decode_beo4(tg)
-            if k and k[0] == Beo4.CD:
-                self.inject(status(0, 2, 0x02, 0x20))      # no disc number where a changer has one
-
-    def keys():
-        return [decode_beo4(t)[0] for t in fake.sent if decode_beo4(t)]
-    monkeypatch.setattr(facade, "_active", dict(facade._active, cd=1, track=1, state="stopped"))
-    fake = OneDisc()
+    from beo.mozart.profile import ProductProfile
+    from beo_adapter.classics_adapter_profile import plain_sources
+    profile = ProductProfile()
+    profile.plain_sources = plain_sources(["CD", "RADIO"])
+    facade._apply_profile(profile)
+    monkeypatch.setattr(facade, "_active", dict(facade._active, source="RADIO", state="stopped"))
+    fake = Fake()
     br = MlBridge(BS3000, transport=fake, source_center=False)
     br.start()
-    br.select_disc(4)
-    assert wait(lambda: facade._active["track"] == 2 and facade._active["state"] == "started")
-    assert facade._active["cd"] == 1 and keys() == [Beo4.CD]
-    assert fake.sent[0].body[-2:] == bytes([0x8D, Beo4.CD])
-    # on the disc and playing, another pick has nothing to send
-    br.select_disc(2)
-    time.sleep(0.1)
-    assert keys() == [Beo4.CD]
+    fake.inject(status(0, 2, 0x02, 0x20))
+    assert wait(lambda: facade._active["source"] == "CD")
     br.close()
 
 
@@ -413,6 +449,7 @@ def test_nobody_keeps_the_machines_own_sound_on_the_bus_while_the_product_listen
 def test_a_disc_said_to_play_is_stopped_once_the_machine_takes_the_network_source(monkeypatch):
     class SourceCenter:
         metadata = {}
+        active = None
 
         def wake(self, source):
             return True
@@ -441,3 +478,54 @@ def test_a_machine_on_the_network_source_is_switched_off_with_the_release_when_t
     monkeypatch.setattr(br.player, "standby", standby)
     br.network_source_stopped()
     assert asked == ["standby"] and br.source_center.active is None
+
+
+def test_the_machine_asking_for_a_network_source_by_itself_is_told_on():
+    br = MlBridge(BS9000, transport=Fake(), source_center=True)
+    asked = []
+    br.on_network_source_asked = asked.append
+    br._waking = True
+    br._network_source_asked("N.MUSIC")
+    br._waking = False
+    br._network_source_asked("N.RADIO")
+    assert asked == ["N.RADIO"]
+    # the source the stream already plays on is not asked for again
+    br.network_source = "N.MUSIC"
+    br._network_source_asked("N.MUSIC")
+    assert asked == ["N.RADIO"]
+
+
+def test_a_stream_for_a_source_the_machine_asked_for_is_played_there_without_waking_it(monkeypatch):
+    br = MlBridge(BS9000, transport=Fake(), source_center=True)
+    woken = []
+    monkeypatch.setattr(br.source_center, "wake", lambda source: woken.append(source))
+    monkeypatch.setattr(br.source_center, "announce", lambda source: None)
+    br.source_center.active = "N.RADIO"
+    assert br.network_source_started("Test Station")
+    assert woken == [] and br.network_source == "N.RADIO"
+    assert br.source_center.metadata["N.RADIO"].text == "Test Station"
+
+
+def test_only_letting_go_of_the_source_the_stream_plays_on_ends_it():
+    br = MlBridge(BS9000, transport=Fake(), source_center=True)
+    left = []
+    br.on_network_source_left = lambda: left.append(True)
+    br.network_source = "N.RADIO"
+    br._network_source_left("N.MUSIC")
+    assert left == [] and br.network_source == "N.RADIO"
+    br._network_source_left("N.RADIO")
+    assert left == [True] and br.network_source is None
+
+
+def test_a_network_source_with_nothing_to_play_says_so_on_the_display(monkeypatch):
+    br = MlBridge(BS9000, transport=Fake(), source_center=True)
+    announced = []
+    monkeypatch.setattr(br.source_center, "announce", announced.append)
+    br.source_center.active = "N.MUSIC"
+    br.network_source_empty("N.MUSIC")
+    assert br.source_center.metadata["N.MUSIC"].text == "NO SELECTION"
+    assert announced == ["N.MUSIC"]
+    # with nobody to play it, the same
+    br.source_center.active = "N.RADIO"
+    br._network_source_asked("N.RADIO")
+    assert br.source_center.metadata["N.RADIO"].text == "NO SELECTION"

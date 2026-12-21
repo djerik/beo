@@ -18,8 +18,10 @@ def test_left_empty_it_follows_the_machine(machine, wire):
     assert icon_for("", machine).wire == wire
 
 
-def test_every_machine_has_an_icon():
-    assert set(MACHINE_ICONS) == set(MACHINES)
+def test_every_music_system_has_an_icon_and_a_television_none():
+    """The converter has icons for music systems only."""
+    assert set(MACHINE_ICONS) == set(MACHINES) - {"beovision"}
+    assert icon_for("", "beovision") is None
 
 
 def test_none_and_no_machine_send_nothing():

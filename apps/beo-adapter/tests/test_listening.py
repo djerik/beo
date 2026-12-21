@@ -25,10 +25,22 @@ STATUS = ("<FullStatus><status><item><type>SOURCE</type><kind>source</kind><data
           "</data></item></status></FullStatus>")
 
 
+@pytest.fixture(autouse=True)
+def last_listened(tmp_path, monkeypatch):
+    """What was listened to is kept beside the test, never in the system's file."""
+    path = tmp_path / "last-listened"
+    monkeypatch.setattr(listening, "LAST_LISTENED_FILE", str(path))
+    return path
+
+
 class Machine:
     def __init__(self, takes):
         self.takes, self.asked = takes, []
         self.on_network_source_left = None
+        self.on_network_source_asked = None
+
+    def network_source_empty(self, source):
+        self.asked.append(("empty", source))
 
     def network_source_started(self, title, secondary=""):
         self.asked.append((title, secondary))
@@ -384,3 +396,45 @@ def test_an_entry_gone_while_running_is_enrolled_again_only_when_enrolling_is_ou
     quiet._entry_missing()
     time.sleep(0.05)
     assert sent == [1]
+
+
+def test_what_is_listened_to_is_kept_as_radio_or_music(playback, last_listened):
+    b = BeolinkIn(IDENT, Catalog(STANDARD_SOURCES), machine=Machine(takes=True))
+    started(b, listening_to())
+    radio = ("beoradio", "2730.1200322.90000010@products.bang-olufsen.com")
+    assert b.last_listened == {"radio": radio}
+    assert listening.read_last_listened(str(last_listened)) == {"radio": radio}
+    assert listening.kind_of("spotify") == "music" and listening.kind_of("unknown") == "music"
+
+
+def test_a_machine_asking_by_itself_with_nothing_listened_to_is_told_so(playback):
+    machine = Machine(takes=True)
+    b = BeolinkIn(IDENT, Catalog(STANDARD_SOURCES), machine=machine)
+    assert machine.on_network_source_asked == b._machine_asks
+    b._machine_asks("N.MUSIC")
+    assert machine.asked == [("empty", "N.MUSIC")]
+
+
+def test_a_machine_asking_by_itself_gets_the_source_last_listened_to_again(
+        playback, last_listened, monkeypatch):
+    jid = "2730.1200322.90000010@products.bang-olufsen.com"
+    last_listened.write_text('{"radio": ["beoradio", "%s"]}' % jid, encoding="utf-8")
+    machine = Machine(takes=True)
+    b = BeolinkIn(IDENT, Catalog(STANDARD_SOURCES), machine=machine)
+    monkeypatch.setattr(listening.facade, "peer_by_jid",
+                        lambda j: {"ipAddress": "203.0.113.5"} if j == jid else {})
+    asked = []
+    monkeypatch.setattr(b.role, "borrow", lambda *a: asked.append(a) or True)
+    b._machine_asks("N.RADIO")
+    assert asked == [("203.0.113.5", jid, "beoradio", jid)]
+    b._machine_asks("N.MUSIC")
+    assert machine.asked == [("empty", "N.MUSIC")]
+
+
+def test_a_machine_asking_while_we_listen_is_given_the_stream_once(playback):
+    machine = Machine(takes=True)
+    b = BeolinkIn(IDENT, Catalog(STANDARD_SOURCES), machine=machine)
+    started(b, listening_to())
+    played = len(Playback.made)
+    b._machine_asks("N.MUSIC")
+    assert len(Playback.made) == played

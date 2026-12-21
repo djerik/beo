@@ -5,16 +5,22 @@ to it on the bus by, and the profile that tells the app what it is. They are
 chosen together, by one name, because choosing them apart lets the app draw
 six discs in front of a machine that has none.
 
-A machine with one disc is shown with the same six: the app has no other disc
-player to draw, and whichever of them is picked, the one disc plays.
+Only a machine with discs to choose between, with CD on, is shown as a disc
+player. Any other is shown as a product with the machine's sources in its
+menu: a machine with one disc has CD there, beside the rest.
 
 With no machine the product is a plain speaker: it appears in the app, answers
 everything, and has nothing to play.
+
+A bus has room for one audio master, one video master and any number of link
+rooms. The machine behind the product is one of the masters; a television
+beside it adds its sources to the product's, and a link room is known to be
+there and left to the master it listens to.
 """
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable, Dict, Optional, Tuple
 
 from beo.mozart import facade
@@ -24,6 +30,8 @@ from beo.networklink.sources import SOURCES, STANDARD_SOURCES, SourceDescriptor
 log = logging.getLogger("beo-adapter.machine")
 
 NONE = "none"
+
+AUDIO, VIDEO, LINK_ROOM = "audio master", "video master", "link room"
 
 
 @dataclass(frozen=True)
@@ -40,26 +48,159 @@ class Machine:
     key: str
     description: str
     verified: bool
-    _load: Callable[[], Tuple[object, type]]
+    # None for a link room: it has no sources of its own on the bus.
+    _load: Optional[Callable[[], Tuple[object, type]]]
+    # What the owner has said about the sources: which slots are on, None
+    # leaving it to the music system, and the names given to any of them.
+    on: Optional[Tuple[str, ...]] = None
+    names: Tuple[Tuple[str, str], ...] = ()
+    # The other products on the bus beside this one.
+    others: Tuple["Machine", ...] = ()
+
+    @property
+    def music_system(self):
+        return self._load()[0] if self._load is not None else None
+
+    @property
+    def role(self) -> str:
+        """What the machine is on the bus, read from where its sources are."""
+        if self._load is None:
+            return LINK_ROOM
+        from beo.masterlink.codec import VIDEO_MASTER
+        return VIDEO if self.music_system.main.address == VIDEO_MASTER else AUDIO
+
+    @property
+    def masters(self) -> Tuple["Machine", ...]:
+        """This machine and the masters beside it, whose sources the product shows."""
+        return (self,) + tuple(m for m in self.others if m.role != LINK_ROOM)
+
+    def beside(self, others: Tuple["Machine", ...]) -> "Machine":
+        """This machine with others on the bus beside it. Raises ValueError for
+        a bus no product could be on: two masters of a kind."""
+        taken = {self.role: self.key}
+        for m in others:
+            if m.key == self.key:
+                raise ValueError("%s is on the bus once" % m.key)
+            if m.role != LINK_ROOM and m.role in taken:
+                raise ValueError("%s and %s cannot both be the %s"
+                                 % (taken[m.role], m.key, m.role))
+            taken.setdefault(m.role, m.key)
+        return replace(self, others=tuple(others))
+
+    @property
+    def offered(self) -> tuple:
+        """Every source the product can be set to show, the main one first,
+        master by master: its own, those it has when something is plugged
+        in, and then the rest a master of its kind can have."""
+        from beo.masterlink.profiles import AUDIO_SOURCES, VIDEO_SOURCES
+        out, keys = [], set()
+        for m in self.masters:
+            ms = m.music_system
+            kind = VIDEO_SOURCES if m.role == VIDEO else AUDIO_SOURCES
+            for s in tuple(ms.sources) + tuple(ms.extra) + kind:
+                if s.key not in keys:
+                    out.append(s)
+                    keys.add(s.key)
+        return tuple(out)
+
+    @property
+    def default_slots(self) -> Tuple[str, ...]:
+        """The slots that are on when the owner has said nothing: each
+        master's own."""
+        return tuple(s.key for m in self.masters for s in m.music_system.sources)
 
     @property
     def slots(self) -> Tuple[str, ...]:
-        """The slots of the machine's sources, the main one first."""
-        return tuple(s.key for s in self._load()[0].sources)
+        """The slots of the sources the product shows, in the machine's order.
+        The first is the one the machine is woken on when nothing says which."""
+        on = self.default_slots if self.on is None else self.on
+        return tuple(s.key for s in self.offered if s.key in on)
+
+    @property
+    def shows_discs(self) -> bool:
+        """Whether the app is shown the machine's discs: a machine with discs
+        to choose between, with CD on. Any other is shown its sources as a
+        menu, CD among them."""
+        return self.music_system.discs is not None and "CD" in self.slots
+
+    def name_of(self, slot: str) -> Optional[str]:
+        """The name the owner gave the source in this slot, if any."""
+        return dict(self.names).get(slot)
+
+    def configured(self, text: str) -> "Machine":
+        """The same machine as BEO_SOURCES describes it."""
+        toggles, names = parse_sources(text, self.offered)
+        on = [k for k in self.default_slots if toggles.get(k, True)]
+        on += [s.key for s in self.offered if toggles.get(s.key) and s.key not in on]
+        if not on:
+            raise ValueError("every source is switched off")
+        return replace(self, on=tuple(on), names=tuple(names.items()))
 
     @property
     def sources(self) -> Tuple[SourceDescriptor, ...]:
-        """What the product lists to other products: the machine's sources."""
-        return tuple(SOURCES[slot] for slot in self.slots)
+        """What the product lists to other products: the machine's sources,
+        under the names the owner gave them."""
+        out = []
+        for slot in self.slots:
+            name = self.name_of(slot)
+            out.append(SOURCES[slot] if name is None else SOURCES[slot].named(name))
+        return tuple(out)
+
+    @property
+    def bus_profile(self):
+        """The music system with the sources that are on, as the bus side
+        selects and recognises them."""
+        by_key = {s.key: s for s in self.offered}
+        return replace(self.music_system, sources=tuple(by_key[k] for k in self.slots))
 
     def bridge(self, port: str, **options) -> facade.MlBackend:
         """The bus side, not yet started."""
         from .ml_bridge import MlBridge
-        return MlBridge(self._load()[0], port, **options)
+        return MlBridge(self.bus_profile, port, **options)
 
     def profile(self, mozart: Optional[MozartType] = None) -> ProductProfile:
-        """What the app sees in front of this machine."""
-        return self._load()[1](mozart, sources=self.slots)
+        """What the app sees in front of this machine: the disc player, or a
+        product with the machine's sources in its menu. The two are told
+        apart by their item number, so the app takes a change from one to
+        the other for another product."""
+        if self.shows_discs:
+            return self._load()[1](mozart, sources=self.slots, names=dict(self.names))
+        from .classics_adapter_profile import plain_sources
+        profile = ProductProfile(mozart)
+        profile.plain_sources = plain_sources(self.slots, dict(self.names))
+        return profile
+
+
+def parse_sources(text: str, offered) -> Tuple[Dict[str, bool], Dict[str, str]]:
+    """BEO_SOURCES: what differs from the machine's own choice, comma by
+    comma: +A.AUX switches a source on, -RADIO off, and A.AUX=Record player
+    names it. A source is named by its slot or by what the remote calls it.
+    Returns (on or off by slot, name by slot); raises ValueError on a source
+    there is none of."""
+    by_name = {}
+    for s in offered:
+        by_name[s.key.upper()] = s.key
+        by_name[s.name.upper()] = s.key
+    toggles: Dict[str, bool] = {}
+    names: Dict[str, str] = {}
+    for part in (text or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "=" in part:
+            word, name = (x.strip() for x in part.split("=", 1))
+        else:
+            word, name = part, None
+        sign = word[:1] if word[:1] in "+-" else ""
+        slot = by_name.get(word[len(sign):].strip().upper())
+        if slot is None:
+            raise ValueError("no source called %r; one of: %s"
+                             % (word, ", ".join(s.name for s in offered)))
+        if sign:
+            toggles[slot] = sign == "+"
+        if name:
+            names[slot] = name
+    return toggles, names
 
 
 def _disc_player(key: str) -> Callable[[], Tuple[object, type]]:
@@ -77,6 +218,14 @@ MACHINES: Dict[str, Machine] = {m.key: m for m in [
     Machine("bs3200", "BeoSound 3200 on Master Link", False, _disc_player("bs3200")),
     Machine("bs4", "BeoSound 4 on Master Link", False, _disc_player("bs4")),
     Machine("bc2", "BeoCenter 2 on Master Link", False, _disc_player("bc2")),
+    Machine("beovision", "BeoVision on Master Link, as the video master", False,
+            _disc_player("beovision")),
+]}
+
+# What can be on the bus beside the machine behind the product.
+BESIDE: Dict[str, Machine] = {m.key: m for m in [
+    MACHINES["beovision"],
+    Machine("beolab3500", "BeoLab 3500 as a link room", False, None),
 ]}
 
 
@@ -90,6 +239,36 @@ def machine_named(key: Optional[str]) -> Optional[Machine]:
     except KeyError:
         raise ValueError("unknown machine %r; known: %s, or %s"
                          % (key, ", ".join(sorted(MACHINES)), NONE)) from None
+
+
+def beside_named(text: Optional[str]) -> Tuple[Machine, ...]:
+    """BEO_BESIDE: the products on the bus beside the machine, comma by comma."""
+    out = []
+    for word in (text or "").split(","):
+        k = word.strip().lower()
+        if not k:
+            continue
+        if k not in BESIDE:
+            raise ValueError("nothing called %r can be beside the machine; one of: %s"
+                             % (word.strip(), ", ".join(BESIDE)))
+        if k not in [m.key for m in out]:
+            out.append(BESIDE[k])
+    return tuple(out)
+
+
+def on_the_bus(machine_key: Optional[str], beside_text: Optional[str] = ""
+               ) -> Tuple[Optional[Machine], Tuple[Machine, ...]]:
+    """The machine behind the product with what is beside it, and any link
+    rooms left with no master to listen to. With no machine named, a master
+    beside it is the one behind the product."""
+    machine = machine_named(machine_key)
+    others = beside_named(beside_text)
+    if machine is None:
+        masters = [m for m in others if m.role != LINK_ROOM]
+        if not masters:
+            return None, others
+        machine, others = masters[0], tuple(m for m in others if m is not masters[0])
+    return machine.beside(others), ()
 
 
 def profile_for(machine: Optional[Machine], mozart: Optional[MozartType] = None) -> ProductProfile:
@@ -125,5 +304,6 @@ class NoMachine(facade.MlBackend):
         return False
 
 
-__all__ = ["MACHINES", "Machine", "NONE", "NoMachine", "machine_named", "profile_for",
+__all__ = ["AUDIO", "BESIDE", "LINK_ROOM", "MACHINES", "Machine", "NONE", "NoMachine", "VIDEO",
+           "beside_named", "machine_named", "on_the_bus", "parse_sources", "profile_for",
            "sources_for"]

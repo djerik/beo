@@ -594,3 +594,41 @@ def test_an_update_is_not_started_while_music_plays_unless_forced(monkeypatch):
     r.command, r.body = "POST", json.dumps({"version": "v0.3.0", "force": True}).encode()
     s.serve(r, "/web/update/install")
     assert r.status == 200 and started == [("v0.3.0", True)]
+
+
+def test_the_link_rooms_are_searched_and_switched_on_through_the_bus(monkeypatch):
+    from beo.mozart import facade
+
+    class Bus(facade.MlBackend):
+        def __init__(self):
+            self.asked = []
+
+        def link_rooms(self):
+            return {"bus": True, "searching": False,
+                    "rooms": [{"address": 6, "kind": "link room", "telegram": ""}]}
+
+        def find_link_rooms(self):
+            self.asked.append("search")
+            return True
+
+        def switch_on_link_room(self, address, source):
+            if address > 0x7F:
+                raise ValueError("not a link room's address")
+            self.asked.append((address, source))
+    bus = Bus()
+    monkeypatch.setattr(facade, "_ml", bus)
+    s, _ = stream()
+    assert json.loads(get(s, "/web/linkrooms").wfile.getvalue())["rooms"][0]["address"] == 6
+    r = Request("/web/linkrooms/search")
+    r.command = "POST"
+    s.serve(r, "/web/linkrooms/search")
+    on = Request("/web/linkrooms/on")
+    on.command, on.body = "POST", json.dumps({"address": 6, "source": "N.MUSIC"}).encode()
+    s.serve(on, "/web/linkrooms/on")
+    bad = Request("/web/linkrooms/on")
+    bad.command, bad.body = "POST", json.dumps({"address": 0xC1}).encode()
+    s.serve(bad, "/web/linkrooms/on")
+    assert (r.status, on.status, bad.status) == (202, 200, 400)
+    assert bus.asked == ["search", (6, "N.MUSIC")]
+    monkeypatch.setattr(facade, "_ml", None)
+    assert json.loads(get(s, "/web/linkrooms").wfile.getvalue())["bus"] is False

@@ -9,9 +9,46 @@ the application share one version.
 
 - **What the other products are told can be tried from the page.** Under
   Settings, *For trying out* makes the product a BeoLink Converter NL/ML to
-  the other products and lists its sources with their remote keys, for
-  finding out what a product with a fixed list of icons needs to draw it.
-  Each is off unless chosen.
+  the other products, with its own number or only in the fields that
+  describe it, lists its sources with their remote keys or one for each
+  source of the machine, and puts a disc without a name as the artist, the
+  album, nowhere, or as a radio station, for finding out what another
+  product needs to draw and show it. Each is what it was unless chosen.
+- **The machine behind the product and its sources are set on the page.**
+  Under Settings, *Behind it* chooses the machine, and the machine chooses the
+  icon and the sources. Under *Details* each source has a switch and a name:
+  CD, RADIO, A.AUX and A.MEM, as an audio master on Master Link can have them.
+  A 9000 offers A.AUX, for its aux socket, switched off. A source switched on
+  reaches the app, other products and the BeoZone list under its name. A.AUX
+  and A.MEM have not been tried on a machine.
+- **Discs only where there are discs to choose.** The app is shown six discs
+  only for a 9000 with CD on. A machine with one disc, or a 9000 with CD
+  switched off, is shown its sources as a menu. Moving between the two makes
+  the app see another product, and the page says so before it is saved.
+- **A television and a link room on the same bus.** Under *Also on the bus*
+  a BeoVision as the video master adds its sources to the product's: TV
+  switched on, DTV, DVD, V.MEM, V.AUX and PC offered switched off. Their keys
+  go to the television, and its sound is streamed when it is on the bus. A
+  BeoLab 3500 can be named as a link room. Neither has been tried on the
+  real product, and the codes are the gateway protocol's.
+- **N.MUSIC and N.RADIO answer when the machine asks for them.** Picked on
+  the machine's own remote, or by a link room through it, they used to be
+  silent unless a stream had been started from the app. The machine now gets
+  what the product listens to, or else the music or radio it last listened
+  to, asked for again from the product that played it. With nothing to
+  play, its display says NO SELECTION. Not tried on a machine.
+- **Link rooms are found on the bus and switched on from the page.** Under
+  *Link rooms on the bus*, a search asks every address who is there, and a
+  link room found, a BeoLab 3500 among them, can be switched on to
+  N.MUSIC, the way a gateway does it. Not tried on a link room.
+- **The product stops when the bus goes to a source it does not show.**
+  Another master taking the bus, or a source switched off here picked on the
+  machine, no longer leaves the app and the listeners on the source before.
+- **Switched on with the source last played.** The app's power button and
+  MUSIC on a Beoremote One start the machine on the source it last played,
+  not always on CD.
+- **A digit from another product chooses the disc.** A product that sends a
+  digit the way it sends one to a converter now gets that disc.
 
 ### Changed
 
@@ -25,9 +62,25 @@ the application share one version.
 
 ### Fixed
 
+- **A product without discs no longer says CD 1.** Switched off, it showed
+  disc 1 as the last thing played; it now says nothing is playing.
+- **The BeoZone list holds the discs only where they are shown.** A product
+  shown its sources as a menu listed CD first even with CD switched off, and
+  twice with it on.
 - **A disc without a name no longer begins with a dash on a screen.** A
   screen that shows the artist, a dash and the album showed the dash and
-  then the disc; the disc now stands where the artist would.
+  then the disc; the disc now stands where the artist would, also in what a
+  remote following the product is told.
+- **Setting the product up in the app runs to the end.** The app's setup
+  asks the product to look for new software and took the product's answer
+  as a failed check; it is now told there is nothing to update, the way it
+  expects. A name chosen in the app is kept and shown at once, and the
+  product answers the setup's questions about measuring the room, sending
+  usage data and listening modes.
+- **Choosing the product's source from the app works when the app knows it
+  as a converter.** The app then chooses the source, brings speakers in and
+  lets them go, and puts the product in standby over the product's BeoZone
+  surface, which did not answer that yet.
 - **A speaker listening to another product asks for what it missed.** A
   datagram lost on the way is asked for again at once, and played in its
   place when it comes, instead of leaving a gap in the sound.

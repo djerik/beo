@@ -45,7 +45,7 @@ class Facade:
     def listener_key(self, code):
         self.done.append(("key", code))
 
-    def ml_wake(self):
+    def wake_last(self):
         self.done.append("wake")
 
     def peers(self):

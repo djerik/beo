@@ -1,4 +1,10 @@
 {
-  "state": "idle",
-  "version": "1.9.0.30523"
+  "softwareVersion": "1.9.0.30523",
+  "availableUpdate": "",
+  "state": {
+    "value": "noUpdatesAvailable",
+    "secondsRemaining": 0
+  },
+  "updateProgress": 0,
+  "updateType": "none"
 }

@@ -154,13 +154,13 @@ class Remote:
             log.exception("remote: %s failed", action)
 
     def _music(self) -> None:
-        """Switch on with the product's own source, as MUSIC does on a
-        speaker; one that is on already is left as it is."""
+        """Switch on with the source the machine last played, as MUSIC does
+        on a speaker; one that is on already is left as it is."""
         f = self.facade
         if f._power["value"] != "standby" or getattr(f._beolink_in, "listening_to", None):
             return
         if f._ml is not None:
-            f.ml_wake()
+            f.wake_last()
         else:
             f.playback_command("play")
 

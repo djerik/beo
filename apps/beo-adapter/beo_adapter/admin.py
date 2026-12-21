@@ -2,12 +2,13 @@
 for the page in a browser.
 
 The settings are the lines of /etc/beo/product.env the owner may change: the
-name, the product the app sees, the icon other products draw for it, what the
-product does on the network, what it shows, its own output and how much it logs. They are read when the service
-starts, so a change takes effect at the next start, and that start waits for
-the music to stop unless the owner says otherwise. What could leave the
-product unable to start (the machine, the Master Link port, the sound cards
-it captures from and plays into) stays in the file, for whoever installed it.
+name, the product the app sees, the machine behind it, the icon other
+products draw for it and the sources it shows, what the product does on the
+network, what it shows, its own output and how much it logs. They are read
+when the service starts, so a change takes effect at the next start, and that
+start waits for the music to stop unless the owner says otherwise. What could
+leave the product unable to start (the Master Link port, the sound cards it
+captures from and plays into) stays in the file, for whoever installed it.
 
 An update is deploy/update.sh run in the clone the service runs from, as the
 user who owns the clone. It restarts the service, so it runs outside it: the
@@ -121,21 +122,147 @@ def sound_cards(path: str = "/proc/asound/cards") -> List[str]:
 
 # What the other products may be told the product is, for trying which of
 # them a product with a fixed list of icons draws: (type number, item number,
-# product type), empty for the app's own. A converter is known to every
-# product, but its jid is not the one the app knows, so the app cannot show
-# the product in a group while it is one.
+# product type, whether the jid changes too), empty for the app's own. A
+# converter is known to every product, but its jid is not the one the app
+# knows, so the app cannot show the product in a group while it is one; with
+# the converter's fields under the app's jid, it still can.
 NETWORKLINK_IDENTITIES: Dict[str, tuple] = {
-    "product": ("", "", ""),
-    "nlml-converter": ("1790", "1179011", "BEOLINK_CONVERTER_NL_ML"),
+    "product": ("", "", "", True),
+    "nlml-converter-fields": ("1790", "1179011", "BEOLINK_CONVERTER_NL_ML", False),
+    "nlml-converter": ("1790", "1179011", "BEOLINK_CONVERTER_NL_ML", True),
 }
+
+# How the product's sources are listed to a remote that asks the way it asks a
+# converter, and where an unnamed disc's number goes in what other products are
+# told plays.
+ZONE_SOURCES = ("one", "slots")
+DISC_LABELS = ("artist", "album", "none", "station")
 
 
 def networklink_identity(env: Dict[str, str]) -> tuple:
-    """(type number, item number, product type) the configuration asks the
-    other products be told; empty fields keep the app's."""
+    """(type number, item number, product type, jid too) the configuration
+    asks the other products be told; empty fields keep the app's."""
     kind = env.get("BEO_NL_IDENTITY", "").strip().lower() or "product"
-    numbers = NETWORKLINK_IDENTITIES.get(kind, NETWORKLINK_IDENTITIES["product"])
-    return numbers
+    return NETWORKLINK_IDENTITIES.get(kind, NETWORKLINK_IDENTITIES["product"])
+
+
+def machine_setting(env: Dict[str, str]) -> dict:
+    """BEO_MACHINE: what sits behind the product. Choosing it chooses the
+    icon and the sources too, until the owner says otherwise."""
+    from .icons import configured_machine
+    from .machines import MACHINES, NONE
+    value = configured_machine(env)
+    choices = [NONE] + list(MACHINES)
+    return {"key": "BEO_MACHINE", "kind": "choice", "value": value,
+            "choices": choices if value in choices else [value] + choices,
+            "labels": {k: m.description for k, m in MACHINES.items()}}
+
+
+def beside_setting(env: Dict[str, str]) -> dict:
+    """BEO_BESIDE: what else is on the bus, any of them."""
+    from .machines import BESIDE, beside_named
+    try:
+        value = [m.key for m in beside_named(env.get("BEO_BESIDE", ""))]
+    except ValueError:
+        value = []
+    return {"key": "BEO_BESIDE", "kind": "several", "value": value, "choices": list(BESIDE),
+            "labels": {k: m.description for k, m in BESIDE.items()}}
+
+
+def _machine(key: str, beside: str = ""):
+    """The machine behind the product with what is beside it, or None."""
+    from .machines import on_the_bus
+    try:
+        return on_the_bus(key, beside)[0]
+    except ValueError:
+        return None
+
+
+def bus_key(machine: str, beside) -> str:
+    """How the page looks up the sources of a machine with others beside it."""
+    return "%s+%s" % (machine, ",".join(sorted(beside)))
+
+
+def source_rows(machine, text: str = "") -> List[dict]:
+    """The machine's sources as the page lists them: every source it can be
+    set to show, whether it is on and what it is called, beside what the
+    machine itself would say. A machine with nothing to say has none."""
+    if machine is None:
+        return []
+    own = {s.key for m in machine.masters
+           for s in tuple(m.music_system.sources) + tuple(m.music_system.extra)}
+    try:
+        shown = machine.configured(text)
+    except ValueError:
+        shown = machine
+    return [{"key": s.key, "label": s.name, "on": s.key in shown.slots,
+             "name": shown.name_of(s.key) or "", "default": s.key in machine.default_slots,
+             "has": s.key in own, "measured": s.measured}
+            for s in machine.offered]
+
+
+def sources_text(rows: List[dict], defaults: List[dict]) -> str:
+    """BEO_SOURCES for what the page sent: only what differs from the
+    machine's own choice, so a machine chosen later brings its own."""
+    parts, on_count = [], 0
+    for row in defaults:
+        sent = next((r for r in rows if r.get("key") == row["key"]), None)
+        if sent is None:
+            continue
+        on, name = sent.get("on"), str(sent.get("name") or "").strip()
+        if not isinstance(on, bool):
+            raise ValueError("BEO_SOURCES: %s is on or off" % row["label"])
+        if name and (len(name) > 24 or any(c in name for c in ",=\n\r\"\\$`")):
+            raise ValueError("BEO_SOURCES: the name of %s must be 1 to 24 plain characters"
+                             % row["label"])
+        on_count += on
+        if on != row["default"]:
+            parts.append(("+" if on else "-") + row["label"])
+        if name:
+            parts.append("%s=%s" % (row["label"], name))
+    if defaults and not on_count:
+        raise ValueError("BEO_SOURCES: at least one source must be on")
+    return ",".join(parts)
+
+
+def _sources_setting(env: Dict[str, str]) -> dict:
+    """Which sources the product shows and what it calls them, with what
+    each machine would choose by itself, so the page can start from that
+    when another machine is chosen. Any of them can be switched off, but not
+    all."""
+    from itertools import combinations
+    from .icons import configured_machine
+    from .machines import BESIDE, MACHINES, NONE
+    text = env.get("BEO_SOURCES", "")
+    machine = _machine(configured_machine(env), env.get("BEO_BESIDE", ""))
+    try:
+        discs = machine is not None and machine.configured(text).shows_discs
+    except ValueError:
+        discs = machine is not None and machine.shows_discs
+    # Whether the app is shown discs now, and which machines can show them:
+    # the page warns when a change moves the product from one to the other,
+    # which the app takes for another product.
+    return {"key": "BEO_SOURCES", "kind": "sources", "text": text,
+            "value": source_rows(machine, text), "discs": discs,
+            "disc_machines": [k for k, m in MACHINES.items() if m.music_system.discs is not None],
+            "defaults": {bus_key(k, b): source_rows(_machine(k, ",".join(b)))
+                         for k in [NONE] + list(MACHINES)
+                         for n in range(len(BESIDE) + 1)
+                         for b in combinations(BESIDE, n)}}
+
+
+def _one_of(env: Dict[str, str], key: str, choices: tuple) -> dict:
+    """A choice setting whose first choice is what an empty line means."""
+    value = env.get(key, "").strip().lower() or choices[0]
+    return {"key": key, "kind": "choice", "value": value,
+            "choices": list(choices) if value in choices else [value] + list(choices)}
+
+
+def chosen(env: Dict[str, str], key: str, choices: tuple) -> str:
+    """The value of a choice setting, the first choice when it is empty or
+    none of them."""
+    value = env.get(key, "").strip().lower()
+    return value if value in choices else choices[0]
 
 
 def product_types() -> Dict[str, str]:
@@ -147,14 +274,18 @@ def product_types() -> Dict[str, str]:
 def icon_setting(env: Dict[str, str]) -> dict:
     """BEO_ML_ICON: empty follows the machine, and its label says which icon
     that is, so the page can show what the product sends without a choice."""
-    from .icons import AUTO, ICONS, NONE, configured_machine, icon_for
+    from .icons import AUTO, ICONS, MACHINE_ICONS, NONE, configured_machine, icon_for
     value = (env.get("BEO_ML_ICON") or AUTO).strip().lower()
     choices = [AUTO, NONE] + list(ICONS)
     auto = icon_for(AUTO, configured_machine(env))
     labels = {k: i.label for k, i in ICONS.items()}
     labels[AUTO] = auto.label if auto is not None else ""
+    # Which icon automatic means for each machine, for a page where another
+    # machine has just been chosen.
+    by_machine = {m: (icon_for(AUTO, m).label if icon_for(AUTO, m) else "") for m in MACHINE_ICONS}
     return {"key": "BEO_ML_ICON", "kind": "choice", "value": value,
-            "choices": choices if value in choices else [value] + choices, "labels": labels}
+            "choices": choices if value in choices else [value] + choices, "labels": labels,
+            "auto": by_machine}
 
 
 def settings(env: Optional[Dict[str, str]] = None, *, cards: Optional[List[str]] = None,
@@ -165,21 +296,23 @@ def settings(env: Optional[Dict[str, str]] = None, *, cards: Optional[List[str]]
     types = product_types() if types is None else types
     speaker = env.get("BEO_SPEAKER_DEVICE", "")
     product = env.get("BEO_PRODUCT", "") or "beolab-8"
-    nl = env.get("BEO_NL_IDENTITY", "").strip().lower() or "product"
     return [
         {"key": "BEO_NAME", "kind": "text", "value": env.get("BEO_NAME", "")},
         {"key": "BEO_PRODUCT", "kind": "choice", "value": product,
          "choices": list(types) if product in types else [product] + list(types),
          "labels": dict(types)},
+        machine_setting(env),
+        beside_setting(env),
         icon_setting(env),
+        _sources_setting(env),
         {"key": "BEO_BEOLINK", "kind": "bool", "value": said_on(env.get("BEO_BEOLINK"))},
         {"key": "BEO_LISTEN", "kind": "bool", "value": listen_on(env.get("BEO_LISTEN", ""))},
         {"key": "BEO_ENROL", "kind": "bool",
          "value": enrol_on(env.get("BEO_ENROL", ""), env.get("BEO_LISTEN", ""))},
-        {"key": "BEO_NL_IDENTITY", "kind": "choice", "value": nl,
-         "choices": list(NETWORKLINK_IDENTITIES) if nl in NETWORKLINK_IDENTITIES
-         else [nl] + list(NETWORKLINK_IDENTITIES)},
+        _one_of(env, "BEO_NL_IDENTITY", tuple(NETWORKLINK_IDENTITIES)),
         {"key": "BEO_REMOTE_KEYS", "kind": "bool", "value": said_on(env.get("BEO_REMOTE_KEYS"))},
+        _one_of(env, "BEO_ZONE_SOURCES", ZONE_SOURCES),
+        _one_of(env, "BEO_DISC_LABEL", DISC_LABELS),
         {"key": "BEO_SPEAKER_DEVICE", "kind": "choice", "value": speaker,
          "choices": [""] + (cards if not speaker or speaker in cards else [speaker] + cards)},
         {"key": "BEO_LOG_LEVEL", "kind": "choice",
@@ -219,6 +352,28 @@ def changes_for(wanted: Dict[str, object], env: Optional[Dict[str, str]] = None)
                 out[key] = "off"
             else:
                 out[key] = "on" if value else "off"
+        elif s["kind"] == "sources":
+            # Against the machine the page chose, which may be a new one.
+            from .icons import configured_machine
+            machine = str(wanted.get("BEO_MACHINE") or configured_machine(env)).strip().lower()
+            beside = wanted.get("BEO_BESIDE")
+            beside = env.get("BEO_BESIDE", "") if beside is None else ",".join(map(str, beside))
+            if not isinstance(value, list) or not all(isinstance(r, dict) for r in value):
+                raise ValueError("%s is a list of sources" % key)
+            text = sources_text(value, source_rows(_machine(machine, beside)))
+            if text != s["text"]:
+                out[key] = text
+        elif s["kind"] == "several":
+            if not isinstance(value, list) or any(v not in s["choices"] for v in value):
+                raise ValueError("%s is some of %s" % (key, ", ".join(s["choices"])))
+            # Against the machine the page chose: a bus with two masters of
+            # a kind is refused here, not when the product starts.
+            from .machines import on_the_bus
+            on_the_bus(str(wanted.get("BEO_MACHINE") or current["BEO_MACHINE"]["value"]),
+                       ",".join(value))
+            text = ",".join(c for c in s["choices"] if c in value)
+            if text != ",".join(s["value"]):
+                out[key] = text
         elif s["kind"] == "choice":
             if value not in s["choices"]:
                 raise ValueError("%s cannot be %r" % (key, value))

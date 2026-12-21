@@ -15,6 +15,29 @@ from beo.mozart.profile import (REMOTE_ROOT_ID, MozartType, PlainSource, Product
                                 SourceEntry)
 
 
+# The machine's sources as items of the app's menu, by slot: the item's id and
+# the name it starts with. CD is here for a machine the app is not shown discs
+# for. A slot that is not here has no menu item.
+MENU_ITEMS = {"CD": ("b0000000-0000-4000-8000-000000000006", "CD"),
+              "RADIO": ("b0000000-0000-4000-8000-000000000003", "Radio"),
+              "A_MEM": ("b0000000-0000-4000-8000-000000000004", "A.MEM"),
+              "AUX_A": ("b0000000-0000-4000-8000-000000000005", "A.AUX"),
+              "TV": ("b0000000-0000-4000-8000-000000000007", "TV"),
+              "DTV": ("b0000000-0000-4000-8000-000000000008", "DTV"),
+              "DVD": ("b0000000-0000-4000-8000-000000000009", "DVD"),
+              "V_MEM": ("b0000000-0000-4000-8000-00000000000a", "V.MEM"),
+              "V_AUX": ("b0000000-0000-4000-8000-00000000000b", "V.AUX"),
+              "PC": ("b0000000-0000-4000-8000-00000000000c", "PC")}
+
+
+def plain_sources(slots: Iterable[str], names: Optional[Dict[str, str]] = None) -> tuple:
+    """The machine's sources in these slots as menu items, in the same order,
+    under the names the owner gave them."""
+    names = names or {}
+    return tuple(PlainSource(s, MENU_ITEMS[s][0], names.get(s) or MENU_ITEMS[s][1])
+                 for s in slots if s in MENU_ITEMS)
+
+
 class ClassicsAdapterProfile(ProductProfile):
     """A Mozart product carrying a Classics Adapter, in front of a classic machine.
 
@@ -42,21 +65,17 @@ class ClassicsAdapterProfile(ProductProfile):
     DISC_COUNT = 6                 # the app requires exactly six
     PREFIX = "classicsAdapter://CD/"
 
-    # The machine's sources other than the discs, by slot: the menu item's id
-    # and the name it starts with. A slot that is not here has no menu item.
-    PLAIN_SOURCES = {"RADIO": ("b0000000-0000-4000-8000-000000000003", "Radio")}
-
     adapter_serial = "12345678"    # the adapter's own serial, not the product's
     adapter_firmware = "1.0.5"
     adapter_protocol_version = 1
 
     def __init__(self, mozart: Optional[MozartType] = None,
-                 sources: Iterable[str] = ("CD", "RADIO")) -> None:
+                 sources: Iterable[str] = ("CD", "RADIO"),
+                 names: Optional[Dict[str, str]] = None) -> None:
         super().__init__(mozart)
-        # The slots the machine has, in its own order. The discs are the
-        # product itself and are always shown; the rest follow the machine.
-        self.plain_sources = tuple(PlainSource(s, *self.PLAIN_SOURCES[s])
-                                   for s in sources if s in self.PLAIN_SOURCES)
+        # The discs are the product itself; the machine's other sources
+        # follow them in the menu.
+        self.plain_sources = plain_sources([s for s in sources if s != "CD"], names)
 
     def disc_uri(self, disc: int) -> str:
         return "%s%d" % (self.PREFIX, disc)
@@ -84,8 +103,7 @@ class ClassicsAdapterProfile(ProductProfile):
             }
         return out
 
-    def remote_items(self, labels: Dict[str, str]) -> Dict[str, dict]:
-        items = super().remote_items(labels)
+    def _first_items(self, items: Dict[str, dict], labels: Dict[str, str]) -> str:
         label = labels.get(self.REMOTE_SOURCE_ID, "Classics Adapter")
         items[REMOTE_ROOT_ID]["firstChildMenuItemId"] = self.REMOTE_SOURCE_ID
         items[self.REMOTE_SOURCE_ID] = {
@@ -107,28 +125,7 @@ class ClassicsAdapterProfile(ProductProfile):
             "actionList": [{"type": "triggerContent",
                             "contentId": "classicsAdapter"}],
         }
-        previous = self.REMOTE_SOURCE_ID
-        for _slot, item_id, name in self.plain_sources:
-            name = labels.get(item_id, name)
-            items[previous]["nextSiblingMenuItemId"] = item_id
-            items[item_id] = {
-                "id": item_id,
-                "label": name,
-                "available": True,
-                "fixed": False,
-                "disabled": False,
-                "dynamicList": "none",
-                "parentMenuItemId": REMOTE_ROOT_ID,
-                # The app lists a source only when its content URI starts with
-                # a name on its whitelist, and a tuner is not on it. Line-in
-                # is: a plain source with a name and nothing to browse.
-                "content": {"contentUri": "lineIn", "label": name,
-                            "categories": ["music"],
-                            "source": {"value": "lineIn"}},
-                "actionList": [{"type": "triggerContent", "contentId": "lineIn"}],
-            }
-            previous = item_id
-        return items
+        return self.REMOTE_SOURCE_ID
 
     def extra_routes(self, mac: str) -> Dict[str, Callable[[], dict]]:
         def classics_adapter() -> dict:

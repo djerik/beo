@@ -49,10 +49,81 @@ decides both how the bus is spoken to and what the app draws. With a 9000 the
 app sees a product with a Classics Adapter and six discs. With `none` it sees
 a plain speaker that answers everything and has nothing to play. `bs3000`,
 `bs3200`, `bs4` and `bc2` are there to be tried and have not been run against
-a machine: each is taken to have one disc and a radio, the app draws the same
-six discs, and whichever is picked the one disc plays. A
+a machine: each is taken to have one disc and a radio, and the app is shown
+them as a menu of sources, CD and Radio. `beovision` is a television as the
+video master, shown as a menu with TV in it. A
 configuration written before this setting existed has no such line, and a bus
 is then taken to have a BeoSound 9000 on it.
+
+`BEO_BESIDE` is what else is on the bus, comma by comma. A bus has room for one
+audio master, one video master and any number of link rooms. `beovision` adds
+a television's sources to the product's: TV switched on, and DTV, DVD, V.MEM,
+V.AUX and PC switched off until the owner says what is plugged in. A key for
+one of them goes to the video master, and its sound, when it is the one on
+the bus, is what the product streams; a listener hears it after the picture.
+`beolab3500` is a BeoLab 3500 as a link room: it plays what its master sends
+it, and the product leaves it to that master. Without a master on the bus it
+has nothing to play from this product, which is not a master, and the log
+says so. With no `BEO_MACHINE`, a television beside is the machine. Two
+masters of a kind are refused.
+
+With a bus attached, the page has *Link rooms on the bus*. *Search the bus*
+asks every address from 0x01 to 0x7f who is there, a little apart, which
+takes about 15 seconds; a product answers with its class, and a link room's
+is 0x08. A link room found can be switched on to N.MUSIC: the key is sent to
+its address from the gateway's address, 0xf0, the way a gateway switches a
+room on, and the room asks its master for the source. With a 9000 as the
+master, that comes back to the product as the machine asking for N.MUSIC.
+The search answers on `GET /web/linkrooms` and is started with
+`POST /web/linkrooms/search`; `POST /web/linkrooms/on` with an address and a
+source (N.MUSIC, N.RADIO, CD or RADIO) switches a room on. None of it has
+been tried on a link room.
+
+When the machine asks for N.MUSIC or N.RADIO by itself, from its own remote or
+for a link room, it is given what the product listens to. Listening to
+nothing, the product asks the product and source it last listened to of that
+kind, radio or music, to play to it again; they are kept in
+`/etc/beo/last-listened`. With nothing to ask for, or listening switched off,
+the machine's display says NO SELECTION. Whether a product starts a source it
+was not playing when asked for it has not been tried.
+
+When a master goes to a source the product does not show, the product stops,
+as when the machine is switched off: one sound goes over the bus, so what it
+played is gone, and a listener would be given the other under its name.
+
+`BEO_SOURCES` says how the product's sources differ from what the machine
+has by itself, comma by comma. A source is named by what the remote calls it:
+`+A.AUX` switches one on, `-RADIO` switches one off, and `A.AUX=Record player`
+gives it a name. Empty, the default, is the machine's own choice: a 9000 shows
+CD and RADIO. The sources an audio master can have are CD, RADIO, A.AUX and
+A.MEM, and a video master's TV, DTV, DVD, V.MEM, V.AUX and PC. A 9000 has an aux socket, so A.AUX is listed for it as a source that
+plays when something is plugged in; A.MEM it does not have. A source switched
+on shows in the app's menu, in what other products are offered, under the
+converter's own slot name (`AUX_A` for A.AUX), and in the BeoZone list. A name
+is used in all three; without one, a source keeps the name it has always had.
+Any source can be switched off, but not all of them. The app is shown the
+discs to choose between only for a machine that has them, with CD on; for any
+other, and for a 9000 with CD off, it is shown the sources as a menu. The two
+are told apart by their item number, which is part of the product's jid, so
+the app takes a change from one to the other for another product, and the
+product has to be set up in the app again. The codes for A.AUX, A.MEM and the
+television's sources are the ones the public gateway protocol lists; none has
+been seen from a machine, and the log says so at start. A selection the machine does not answer logs the source
+it is on instead. A line the product cannot read is ignored, and the machine's
+own choice is used.
+
+The product's page has the machine under *Behind it*, what else is there under
+*Also on the bus*, and the icon and the sources under *Details*: a row for each source, with a switch and a name. A
+machine chosen there brings its own icon and sources, and *As the machine has
+them* sets the rows back. Only what differs from the machine is written, so a
+machine chosen later brings its own choice too. The page says whether the app
+is shown discs or a menu, and when a change would move it from one to the
+other.
+
+Switched on from the app or with MUSIC on a Beoremote One, the machine starts
+on the source it last played, kept in `/etc/beo/last-source`. A source
+switched off since gives the discs where the app is shown them, and else the
+first source there is.
 
 `BEO_ML_ICON` is the classic product other products draw for this one, a
 Beosound Moment among them. It is sent as `proxyMasterLinkType` in the
@@ -139,7 +210,7 @@ and only so far: it adds this product's entry if there is none, sends the
 entry again when it no longer says what the product writes, and never removes
 anything.
 
-Two settings are for trying what another product needs to show this one
+Four settings are for trying what another product needs to show this one
 well; the product's page has them under *For trying out*, and each takes
 effect at the next start. Left out, each is what the product has always been.
 
@@ -151,10 +222,29 @@ BeoZone answer. A product that knows only the products of its own day may draw
 a converter where it draws nothing for a newer type. The jid changes with it,
 so the product joins the shared configuration as a new product, the entry
 under the old jid stays, and the app, which still knows the product by the
-old jid, cannot show it in a group.
+old jid, cannot show it in a group. `nlml-converter-fields` gives the same
+type, item and product type in the `_beoremote` record and `/BeoDevice` but
+keeps the jid the app knows, so the app can still show it in a group; the jid
+then no longer says what the fields say.
 
 `BEO_REMOTE_KEYS=on` lists the CD and RADIO sources with the remote keys that
 select them, CD and RADIO in both remote formats, as a converter lists them.
+
+`BEO_ZONE_SOURCES` is how `/BeoZone/Zone/Sources` lists the machine, which is
+what the app reads for a product it knows as a converter. `one`, the default,
+is one source for the discs; `slots` is one for each source of the machine,
+named by its slot (CD, RADIO and so on) as a converter names them. Choosing
+one there selects it on the machine. The app shows no keypad for a converter
+and so no way to choose a disc; another product may still send a digit, which
+selects that disc.
+
+`BEO_DISC_LABEL` is where a disc without a name is put in what other products
+are told plays; a screen shows the artist, a dash and the album. `artist`, the
+default, puts "CD 2" as the artist, `album` as the album, and `none` leaves
+both empty. `station` tells it the way a radio is told: the disc as the
+station and the track, or the artist and title once recognised, as what plays
+now. A recognised disc keeps its artist and album in every case but
+`station`.
 
 `BEO_PLAYBACK_DEVICE` is the sound card output that feeds the machine, and
 `BEO_CAPTURE_DEVICE` the input its sound is captured from. `hw:0,0` is the

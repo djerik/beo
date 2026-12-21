@@ -9,7 +9,7 @@ import pytest
 from beo.mozart import facade
 from beo_adapter.streaming import BeolinkOut
 from beo.networklink.fps import MonotonicClock
-from beo.networklink.sources import SOURCES, StoredMusic
+from beo.networklink.sources import NowPlaying, SOURCES, StoredMusic
 
 OWN = "3150.1454530.99000100@products.bang-olufsen.com"
 SPEAKER = {"jid": "2730.1200322.99000002@products.bang-olufsen.com",
@@ -69,6 +69,14 @@ def test_what_is_streamed_is_the_source_the_machine_is_on(directory, monkeypatch
                       clock=MonotonicClock()).source().key == "linein"
 
 
+def test_a_source_the_owner_named_is_streamed_under_that_name(directory, monkeypatch):
+    o = BeolinkOut(OWN, "Synthetic 9000", facade.peers(), tone=True, clock=MonotonicClock(),
+                   sources=(SOURCES["CD"], SOURCES["AUX_A"].named("Record player")))
+    assert [s.key for s in o.playable] == ["CD", "AUX_A"]
+    monkeypatch.setattr(facade, "_active", dict(facade._active, source="AUX_A"))
+    assert (o.source().key, o.source().name) == ("AUX_A", "Record player")
+
+
 def test_listener_never_heard_is_refused(out):
     assert out.add(SPEAKER["jid"]) is False
     assert out.expanded == []
@@ -94,6 +102,23 @@ def test_listeners_are_told_the_disc_s_track_as_a_track(out, monkeypatch):
     facade._active["track"] = 6
     out.progress()
     assert out.role.now_playing.name == "Track 6"
+
+
+@pytest.mark.parametrize("label, artist, album", [("album", "", "CD 2"), ("none", "", "")])
+def test_where_an_unnamed_disc_goes_is_a_setting(out, monkeypatch, label, artist, album):
+    monkeypatch.setattr(facade, "_active", {"cd": 2, "track": 5, "progress": 0, "state": "started"})
+    monkeypatch.setattr(facade, "DISC_LABEL", label)
+    out.progress()
+    assert (out.role.now_playing.artist, out.role.now_playing.album) == (artist, album)
+
+
+def test_an_unnamed_disc_can_be_told_as_a_station(out, monkeypatch):
+    monkeypatch.setattr(facade, "_active", {"cd": 2, "track": 5, "progress": 0, "state": "started"})
+    monkeypatch.setattr(facade, "DISC_LABEL", "station")
+    out.progress()
+    np = out.role.now_playing
+    assert isinstance(np, NowPlaying)
+    assert (np.name, np.live_description) == ("CD 2", "Track 5")
 
 
 # ------------------------------------------- the app hears what really happened

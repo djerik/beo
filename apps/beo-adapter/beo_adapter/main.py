@@ -86,6 +86,20 @@ def _settings_from_environment(rest):
     return out
 
 
+def _save_name(name: str) -> bool:
+    """Keep a name the app gives the product, held to what the product's page
+    accepts, so the next start announces it."""
+    from . import admin
+    try:
+        changes = admin.changes_for({"BEO_NAME": name})
+        if changes:
+            admin.write_env(changes)
+    except (ValueError, OSError) as e:
+        logging.getLogger("beo-adapter").warning("the name %r is not kept: %s", name, e)
+        return False
+    return True
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(add_help=True)
     ap.add_argument("--machine", default=_default_machine(),
@@ -93,6 +107,10 @@ def main(argv=None) -> int:
                          "configuration): bs9000, another of beo_adapter.machines.MACHINES, "
                          "or none for a plain speaker. It decides both how the bus is "
                          "spoken to and what the app draws")
+    ap.add_argument("--beside", default=os.environ.get("BEO_BESIDE", ""),
+                    help="what else is on the bus (BEO_BESIDE in the configuration), comma "
+                         "by comma: beovision, a television as the video master, whose "
+                         "sources the product shows too; beolab3500, a link room")
     ap.add_argument("--ml", default=_default_ml_port(),
                     help="MasterLink serial port (BEO_ML_PORT in the configuration; MDT v1: "
                          "/dev/ttyUSB0, v2: /dev/serial0). 'none' = no bus attached: the "
@@ -165,12 +183,12 @@ def main(argv=None) -> int:
 
     from beo.mozart import facade
     from beo.mozart.profile import mozart_type
-    from .machines import NoMachine, machine_named, profile_for, sources_for
+    from .machines import LINK_ROOM, NoMachine, on_the_bus, profile_for, sources_for
     from .ml_bridge import INTERFACES
     from .icons import icon_for
 
     try:
-        machine = machine_named(a.machine)
+        machine, alone = on_the_bus(a.machine, a.beside)
         mozart = mozart_type(a.product)
         icon = icon_for(a.ml_icon, a.machine)
         if a.ml_interface not in INTERFACES:
@@ -178,6 +196,14 @@ def main(argv=None) -> int:
     except ValueError as e:
         print(e, file=sys.stderr)
         return 2
+
+    if machine is not None:
+        # A hand-written line the product cannot read leaves the machine's
+        # own choice, rather than a product that does not start.
+        try:
+            machine = machine.configured(os.environ.get("BEO_SOURCES", ""))
+        except ValueError as e:
+            print("BEO_SOURCES ignored: %s" % e, file=sys.stderr)
 
     if machine is None or a.ml.strip().lower() in _OFF:
         backend = NoMachine()
@@ -212,22 +238,45 @@ def main(argv=None) -> int:
 
     # What the other products are told the product is, and the remote keys
     # its sources are listed with, where the configuration says otherwise.
-    from .admin import networklink_identity, said_on
+    from .admin import (DISC_LABELS, ZONE_SOURCES, chosen, networklink_identity,
+                        said_on)
     from beo.networklink.sources import give_slot_keys
-    nl_type, nl_item, nl_product_type = networklink_identity(dict(os.environ))
-    facade.set_networklink_identity(nl_type, nl_item, nl_product_type)
+    nl_type, nl_item, nl_product_type, nl_jid_too = networklink_identity(dict(os.environ))
+    facade.set_networklink_identity(nl_type, nl_item, nl_product_type, nl_jid_too)
     give_slot_keys(said_on(os.environ.get("BEO_REMOTE_KEYS")))
+    facade.set_name_saver(_save_name)
+    facade.ZONE_SOURCES = chosen(dict(os.environ), "BEO_ZONE_SOURCES", ZONE_SOURCES)
+    facade.DISC_LABEL = chosen(dict(os.environ), "BEO_DISC_LABEL", DISC_LABELS)
+    facade.SOURCE_NAMES = dict(machine.names) if machine is not None else {}
     from .admin import version
     log.info("version: %s", version())
     log.info("product: %s (type %s%s)", mozart.display_name, mozart.type_number,
              "" if mozart.verified else ", not verified against the app")
-    if nl_type:
+    if nl_type and nl_jid_too:
         log.warning("other products are told it is %s.%s (%s); the app cannot show it in a "
                     "group while that differs from what the app sees",
+                    nl_type, nl_item, nl_product_type)
+    elif nl_type:
+        log.warning("other products are told it is %s.%s (%s) under the app's own jid",
                     nl_type, nl_item, nl_product_type)
     log.info("behind it: %s%s%s", machine.description if machine else "nothing, a plain speaker",
              "" if machine is None or machine.verified else ", not verified on the machine",
              "" if machine is None or not isinstance(backend, NoMachine) else ", no bus attached")
+    for other in machine.others if machine is not None else ():
+        log.info("beside it: %s%s", other.description,
+                 ", left to the master it listens to" if other.role == LINK_ROOM
+                 else ", its sources shown too, not verified on one")
+    for room in alone:
+        log.warning("%s with no master on the bus: this product is not a master, so the "
+                    "link room has nothing to play from it", room.description)
+    if machine is not None:
+        by_key = {s.key: s for s in machine.offered}
+        log.info("the app is shown %s", "the discs" if machine.shows_discs
+                 else "the machine's sources as a menu")
+        log.info("sources shown: %s", ", ".join(
+            by_key[k].name + ("" if machine.name_of(k) is None else " as %r" % machine.name_of(k))
+            + ("" if by_key[k].measured else " (its code not seen from a machine)")
+            for k in machine.slots))
     log.info("icon for other products: %s", "none" if icon is None else "%s (%s%s)" % (
         icon.label, icon.wire, "" if icon.verified else ", not read off a converter"))
 
@@ -238,8 +287,11 @@ def main(argv=None) -> int:
     directory = None
     if not a.no_discovery:
         from beo.networklink.discovery import PeerDirectory
-        own = "%s.%s.%s" % (nl_type or profile.type_number, nl_item or profile.item_number,
-                            facade.SERIAL)
+        # The profile reaches the facade only when it runs, so the jid is
+        # worked out here the way the facade will.
+        jid_type, jid_item = ((nl_type, nl_item) if nl_type and nl_jid_too
+                              else (profile.type_number, profile.item_number))
+        own = "%s.%s.%s" % (jid_type, jid_item, facade.SERIAL)
         directory = PeerDirectory(exclude_jid=own).start()
         facade.set_peers_provider(directory.peers)
 

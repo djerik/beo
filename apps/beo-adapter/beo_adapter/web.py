@@ -676,6 +676,20 @@ class WebStream:
             if name.startswith("source/"):
                 code = self.command_source(name[len("source/"):])
                 return _send(request, code, "application/json", b"{}")
+            if name == "linkrooms/search":
+                from beo.mozart import facade
+                started = facade._ml is not None and facade._ml.find_link_rooms()
+                return _send(request, 202 if started else 409, "application/json", b"{}")
+            if name == "linkrooms/on":
+                from beo.mozart import facade
+                try:
+                    wanted = json.loads(getattr(request, "body", b"") or b"{}")
+                    facade._ml.switch_on_link_room(int(wanted.get("address")),
+                                                   str(wanted.get("source") or "N.MUSIC"))
+                except (ValueError, TypeError, AttributeError) as e:
+                    return _send(request, 400, "application/json",
+                                 json.dumps({"error": str(e)}).encode())
+                return _send(request, 200, "application/json", b"{}")
             return _send(request, 405, "text/plain", b"")
         if name == "stream":
             return self._serve_stream(request)
@@ -706,6 +720,11 @@ class WebStream:
             from beo.mozart import facade
             return _send(request, 200, "application/json",
                          json.dumps({"items": facade.source_choices()}).encode())
+        if name == "linkrooms":
+            from beo.mozart import facade
+            found = (facade._ml.link_rooms() if facade._ml is not None
+                     else facade.MlBackend().link_rooms())
+            return _send(request, 200, "application/json", json.dumps(found).encode())
         return _serve_file(request, name)
 
     def _serve_stream(self, request) -> None:

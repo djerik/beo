@@ -35,6 +35,7 @@ ICONS: Dict[str, Icon] = {
 
 # The icon each machine is drawn with when the setting is left empty. The
 # converter has no BeoSound 3200; the 3000 is the same machine to look at.
+# It has none for a television either, so one sends no icon.
 MACHINE_ICONS: Dict[str, str] = {
     "bs9000": "bs9000", "bc2": "bc2", "bs4": "bs4", "bs3000": "bs3000", "bs3200": "bs3000",
 }

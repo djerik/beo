@@ -1,6 +1,7 @@
 """The BeoZone surface other products read and write: the real volume, and
 the transport a listener sends to its source."""
 import json
+import types
 
 import pytest
 
@@ -52,6 +53,77 @@ def test_stream_runs_the_transport(monkeypatch):
     assert asked == ["skip"]
 
 
+@pytest.fixture
+def zone(monkeypatch):
+    done = []
+    monkeypatch.setattr(facade, "CD_COUNT", 6)
+    monkeypatch.setattr(facade, "nl_jid", lambda: "1790.1179011.1@products.bang-olufsen.com")
+    monkeypatch.setattr(facade, "resume_discs", lambda: done.append("discs"))
+    monkeypatch.setattr(facade, "go_standby", lambda: done.append("standby"))
+    monkeypatch.setattr(facade, "expand_to", lambda jid: done.append(("expand", jid)) or jid != "gone")
+    monkeypatch.setattr(facade, "unexpand", lambda jid: done.append(("unexpand", jid)))
+    return done
+
+
+def test_choosing_our_source_resumes_the_discs(zone):
+    ours = {"primaryExperience": {"source": {"id": "CD:1790.1179011.1@products.bang-olufsen.com"}}}
+    assert write("/BeoZone/Zone/ActiveSources/", ours, "POST") == 200
+    other = {"primaryExperience": {"source": {"id": "RADIO:1790.1179011.1@products.bang-olufsen.com"}}}
+    assert write("/BeoZone/Zone/ActiveSources", other, "POST") == 404
+    assert zone == ["discs"]
+
+
+def test_listeners_come_and_go_through_the_experience(zone):
+    path = "/BeoZone/Zone/ActiveSources/primaryExperience/"
+    assert write(path, {"listener": {"jid": "a@x"}}, "POST") == 200
+    assert write(path, {"listener": {"jid": "gone"}}, "POST") == 404
+    assert write(path, {}, "POST") == 400
+    assert write(path + "?jid=a%40x", None, "DEL ") == 200
+    assert write(path, None, "DEL ") == 200
+    assert zone == [("expand", "a@x"), ("expand", "gone"), ("unexpand", "a@x"), "standby"]
+
+
+def test_each_source_of_the_machine_can_be_listed_and_chosen(zone, monkeypatch):
+    radio = types.SimpleNamespace(slot="RADIO", item_id="radio-item", name="Radio")
+    monkeypatch.setattr(facade, "PROFILE", types.SimpleNamespace(plain_sources=(radio,)))
+    monkeypatch.setattr(facade, "activate_source", lambda sid: zone.append(sid) or True)
+    jid = "1790.1179011.1@products.bang-olufsen.com"
+    assert [s["id"] for s in facade.beozone_sources()] == ["CD:" + jid]
+    monkeypatch.setattr(facade, "ZONE_SOURCES", "slots")
+    listed = facade.beozone_sources()
+    assert [(s["id"], s["friendlyName"]) for s in listed] == [("CD:" + jid, "CD"), ("RADIO:" + jid, "RADIO")]
+    assert listed[1]["recommendedIrMapping"][0]["command"] == 129
+    chosen = {"primaryExperience": {"source": {"id": "RADIO:" + jid}}}
+    assert write("/BeoZone/Zone/ActiveSources", chosen, "POST") == 200
+    assert zone == ["radio-item"]
+
+
+def test_an_aux_source_is_listed_as_a_converter_lists_it_under_the_owners_names(zone, monkeypatch):
+    aux = types.SimpleNamespace(slot="AUX_A", item_id="aux-item", name="Record player")
+    monkeypatch.setattr(facade, "PROFILE", types.SimpleNamespace(plain_sources=(aux,)))
+    monkeypatch.setattr(facade, "activate_source", lambda sid: zone.append(sid) or True)
+    monkeypatch.setattr(facade, "SOURCE_NAMES", {"CD": "Living room CD", "AUX_A": "Record player"})
+    jid = "1790.1179011.1@products.bang-olufsen.com"
+    assert [s["friendlyName"] for s in facade.beozone_sources()] == ["Living room CD"]
+    monkeypatch.setattr(facade, "ZONE_SOURCES", "slots")
+    listed = facade.beozone_sources()
+    assert [(s["id"], s["sourceType"]["type"], s["friendlyName"]) for s in listed] == [
+        ("CD:" + jid, "CD", "Living room CD"), ("AUX_A:" + jid, "A.AUX", "Record player")]
+    assert listed[1]["recommendedIrMapping"][0]["command"] == 131
+    chosen = {"primaryExperience": {"source": {"id": "AUX_A:" + jid}}}
+    assert write("/BeoZone/Zone/ActiveSources", chosen, "POST") == 200
+    assert zone == ["aux-item"]
+
+
+def test_a_digit_chooses_the_disc(monkeypatch):
+    chosen = []
+    monkeypatch.setattr(facade, "trigger_content", lambda uri: chosen.append(uri) or uri.endswith("3"))
+    assert write("/BeoZone/Zone/Digits/", {"digits": 3}, "POST") == 200
+    assert write("/BeoZone/Zone/Digits", {"digits": 9}, "POST") == 404
+    assert write("/BeoZone/Zone/Digits", {"digits": "3"}, "POST") == 400
+    assert chosen == [facade.CLASSICS_PREFIX + "3", facade.CLASSICS_PREFIX + "9"]
+
+
 def test_back_on_the_network_the_product_says_goodbye_and_announces_again(monkeypatch):
     """A lost network, then the same address: the app needs a lost and a found
     to open its WebSocket again. Another address after that: announced there."""
@@ -81,3 +153,94 @@ def test_back_on_the_network_the_product_says_goodbye_and_announces_again(monkey
     facade._follow_address("192.0.2.10")
     assert calls == ["goodbye", ("announce", [bytes([192, 0, 2, 10])]),
                      "goodbye", ("announce", [bytes([192, 0, 2, 20])])]
+
+
+def test_the_app_s_setup_is_told_there_is_nothing_to_update():
+    """The app's setup asks for a download and accepts only 201; then it reads
+    the state, an object, and skips the step on noUpdatesAvailable."""
+    assert write("/api/v1/softwareupdate/download", None, "POST") == 201
+    assert write("/api/v1/softwareupdate/install", None, "POST") == 201
+    state = facade.GET_ROUTES["/api/v1/softwareupdate"]()["state"]
+    assert state == {"value": "noUpdatesAvailable", "secondsRemaining": 0}
+
+
+def test_the_app_names_the_product(monkeypatch):
+    kept = []
+    monkeypatch.setattr(facade, "FRIENDLY", "Before")
+    monkeypatch.setattr(facade, "_mdns", None)
+    monkeypatch.setattr(facade, "_save_name", lambda name: kept.append(name) or name != "Refused")
+    assert write("/api/v1/product/info/friendlyname", {"friendlyName": "Living room"}) == 204
+    assert facade.FRIENDLY == "Living room" and kept == ["Living room"]
+    assert facade.product_info()["name"]["friendlyName"] == "Living room"
+    assert write("/api/v1/product/info/friendlyname", {"friendlyName": "Refused"}) == 400
+    assert write("/api/v1/product/info/friendlyname", {"friendlyName": ""}) == 400
+    assert facade.FRIENDLY == "Living room"
+
+
+def test_the_rest_of_the_app_s_setup_is_answered(monkeypatch):
+    monkeypatch.setattr(facade, "_user_data_upload", {"allowed": False})
+    assert facade.GET_ROUTES["/api/v1/setup/allowuserdataupload"]() == {"allowed": False}
+    assert write("/api/v1/setup/allowuserdataupload", {"allowed": True}) == 201
+    assert facade.GET_ROUTES["/api/v1/setup/allowuserdataupload"]() == {"allowed": True}
+    assert write("/api/v1/setup/allowuserdataupload", {"allowed": "yes"}) == 400
+    assert "type" not in facade.GET_ROUTES["/api/v1/sound/settings/roomCompensation"]()
+    assert write("/api/v1/sound/listening-modes", {"id": 101, "features": {}}, "POST") == 201
+
+
+def test_a_product_shown_a_menu_lists_its_sources_without_the_discs(zone, monkeypatch):
+    radio = types.SimpleNamespace(slot="RADIO", item_id="radio-item", name="Radio")
+    tv = types.SimpleNamespace(slot="TV", item_id="tv-item", name="TV")
+    monkeypatch.setattr(facade, "PROFILE", types.SimpleNamespace(plain_sources=(radio, tv)))
+    monkeypatch.setattr(facade, "CD_COUNT", 0)
+    for mode in ("one", "slots"):
+        monkeypatch.setattr(facade, "ZONE_SOURCES", mode)
+        listed = facade.beozone_sources()
+        assert [s["id"].split(":")[0] for s in listed] == ["RADIO", "TV"]
+        assert listed[1]["sourceType"]["type"] == "TV"
+
+
+def test_a_product_without_discs_and_no_source_on_says_nothing_plays(monkeypatch):
+    monkeypatch.setattr(facade, "PROFILE", types.SimpleNamespace(plain_sources=()))
+    monkeypatch.setattr(facade, "CD_COUNT", 0)
+    monkeypatch.setattr(facade, "_active", dict(facade._active, source=None, cd=1, track=1))
+    meta = facade.now_metadata()
+    assert (meta["title"], meta["albumName"], meta["source"], meta["uri"]) == ("", "", "", "")
+    monkeypatch.setattr(facade, "CD_COUNT", 6)
+    assert facade.now_metadata()["title"] == "CD 1"
+
+
+@pytest.mark.parametrize("discs, last, expected", [
+    (6, None, "discs"), (6, "", "discs"), (6, "RADIO", "RADIO"), (6, "AUX_A", "discs"),
+    (0, None, "CD"), (0, "", "CD"), (0, "RADIO", "RADIO"), (0, "AUX_A", "CD")])
+def test_switching_on_brings_the_source_last_played(monkeypatch, tmp_path, discs, last, expected):
+    """As a product of B&O's own: the source it played last, and where that
+    is gone, the discs or else the first source there is."""
+    cd = types.SimpleNamespace(slot="CD", item_id="cd-item", name="CD")
+    radio = types.SimpleNamespace(slot="RADIO", item_id="radio-item", name="Radio")
+    plain = (radio,) if discs else (cd, radio)
+    monkeypatch.setattr(facade, "PROFILE", types.SimpleNamespace(plain_sources=plain))
+    monkeypatch.setattr(facade, "CD_COUNT", discs)
+    stored = tmp_path / "last-source"
+    if last is not None:
+        stored.write_text(last + "\n", encoding="utf-8")
+    monkeypatch.setattr(facade, "LAST_SOURCE_FILE", str(stored))
+    monkeypatch.setattr(facade, "_last_source", None)
+    woken = []
+    monkeypatch.setattr(facade, "ml_wake", lambda: woken.append("discs"))
+    monkeypatch.setattr(facade, "apply_ml_source", lambda slot, **kw: woken.append(slot))
+    monkeypatch.setattr(facade, "_ml", None)
+    facade.wake_last()
+    assert woken == [expected]
+
+
+def test_the_source_played_is_kept_for_the_next_start(monkeypatch, tmp_path):
+    stored = tmp_path / "last-source"
+    monkeypatch.setattr(facade, "LAST_SOURCE_FILE", str(stored))
+    monkeypatch.setattr(facade, "_last_source", None)
+    monkeypatch.setattr(facade, "_active", dict(facade._active, source="RADIO"))
+    facade._remember_source()
+    assert stored.read_text(encoding="utf-8").strip() == "RADIO"
+    facade._active["source"] = None
+    facade._remember_source()
+    monkeypatch.setattr(facade, "_last_source", None)
+    assert facade.last_source() == ""

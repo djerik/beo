@@ -16,6 +16,7 @@ fallback.
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import os
@@ -98,12 +99,18 @@ class BeolinkOut:
         # What the product lists, and of that what it can play to a listener:
         # the first of those is what plays when nothing says otherwise.
         self.sources = tuple(sources)
-        self.playable = [s for s in self.sources if SOURCES.get(s.key) is s]
+        self.playable = [s for s in self.sources
+                         if SOURCES.get(s.key) is not None and s.named(SOURCES[s.key].name) == SOURCES[s.key]]
         if not self.playable:
             raise ValueError("none of the product's sources can be played to a listener: %s"
                              % ", ".join(s.key for s in self.sources))
         self.ident = ProductIdentity.from_jid(jid, name, mac or facade.MAC, product_type=product_type,
                                               proxy_ml_type=facade.PROXY_ML_TYPE)
+        if not facade.NL_JID_TOO and facade.NL_TYPE_NUMBER:
+            # Told to describe itself as another product under the app's own
+            # jid: the fields alone change, so the jid no longer says them.
+            self.ident = dataclasses.replace(self.ident, type_no=int(facade.nl_type_number()),
+                                             item_no=int(facade.nl_item_number()))
         self.fmt = AudioFormat(RATE_HZ)         # the ADC delivers the link's one rate directly
         self.tone = tone
         self.capture = None if tone else Fanout(AlsaCapture(device, self.fmt))
@@ -144,14 +151,14 @@ class BeolinkOut:
             log.exception("reporting the expand to %s failed", listener_jid)
 
     def source(self) -> SourceDescriptor:
-        """The source that plays now, under the product's name: the one the
-        machine is on, or the first the product can play."""
+        """The source that plays now, under the product's name or the one the
+        owner gave it: the one the machine is on, or the first the product can
+        play."""
         from beo.mozart import facade
         slot = facade._active.get("source")
-        for s in self.playable:
-            if s.key == slot:
-                return s.named(self.name)
-        return self.playable[0].named(self.name)
+        chosen = next((s for s in self.playable if s.key == slot), self.playable[0])
+        # A name the owner gave the source is kept.
+        return chosen if chosen.name != SOURCES[chosen.key].name else chosen.named(self.name)
 
     def _peer(self, listener_jid: str) -> Optional[dict]:
         """The peer as the network knows it NOW, not as it did at startup.
@@ -410,16 +417,13 @@ class BeolinkOut:
         plain = facade.plain_source(facade._active.get("source"))
         if plain is not None:
             return NowPlaying(name=self.name, live_description=plain.name)
-        heard = facade.recognized(cd, track) or {}
-        return StoredMusic(name=heard.get("title") or ("Track %d" % track if track else ""),
-                           duration=facade.TRACK_SECONDS,
+        if facade.DISC_LABEL == "station":
+            station, live = facade.disc_station(cd, track)
+            return NowPlaying(name=station, live_description=live)
+        name, artist, album, cover = facade.disc_words(cd, track)
+        return StoredMusic(name=name, duration=facade.TRACK_SECONDS,
                            track_id="cd%s-%s" % (cd, track) if cd and track else "",
-                           # A screen shows the artist, a dash and the album; an
-                           # unnamed disc goes where the artist would, so the
-                           # line does not begin with the dash.
-                           artist=heard.get("artist") or ("CD %s" % cd if cd else ""),
-                           album=heard.get("album") or "",
-                           image_url=heard.get("cover") or "")
+                           artist=artist, album=album, image_url=cover)
 
     def progress(self) -> None:
         """Called by the facade's ticker. PROGRESS itself is pushed by the role

@@ -64,6 +64,14 @@ def _ir(*items: Tuple[int, int, int]) -> Tuple[IrMapping, ...]:
 SLOT_KEYS: Dict[str, Tuple[IrMapping, ...]] = {
     "CD": _ir((0, 0, 146), (11, 0, 146)),
     "RADIO": _ir((0, 0, 129), (11, 0, 129)),
+    "AUX_A": _ir((0, 0, 131), (11, 0, 131)),
+    "A_MEM": _ir((0, 0, 145), (11, 0, 145)),
+    "TV": _ir((0, 0, 128), (11, 0, 128)),
+    "DTV": _ir((0, 0, 138), (11, 0, 138)),
+    "DVD": _ir((0, 0, 134), (11, 0, 134)),
+    "V_MEM": _ir((0, 0, 133), (11, 0, 133)),
+    "V_AUX": _ir((0, 0, 130), (11, 0, 130)),
+    "PC": _ir((0, 0, 139), (11, 0, 139)),
 }
 _slot_keys = False
 
@@ -164,10 +172,21 @@ STANDARD: Dict[str, SourceDescriptor] = {s.key: s for s in STANDARD_SOURCES}
 # slot is a real CD here, not the Spotify that fills it in the standard
 # catalogue, and it carries no name of its own: the product names it
 # (``SOURCES["CD"].named(...)``). RADIO likewise is a tuner, not the B&O
-# Radio that fills the slot there.
+# Radio that fills the slot there, and AUX_A is the machine's aux socket,
+# not the Line-In.
 SOURCES: Dict[str, SourceDescriptor] = {
     "CD": SourceDescriptor("CD", "CD", "CD", "MUSIC"),
     "RADIO": SourceDescriptor("RADIO", "RADIO", "RADIO", "RADIO"),
+    "AUX_A": SourceDescriptor("AUX_A", "A.AUX", "A.AUX", "MUSIC"),
+    "A_MEM": SourceDescriptor("A_MEM", "A.MEM", "A.MEM", "MUSIC"),
+    # A television's sources, for the sound they put on the bus: a listener
+    # renders music, so they are listed as music.
+    "TV": SourceDescriptor("TV", "TV", "TV", "MUSIC"),
+    "DTV": SourceDescriptor("DTV", "DTV", "SAT", "MUSIC"),
+    "DVD": SourceDescriptor("DVD", "DVD", "DVD", "MUSIC"),
+    "V_MEM": SourceDescriptor("V_MEM", "V.MEM", "V.MEM", "MUSIC"),
+    "V_AUX": SourceDescriptor("V_AUX", "V.AUX", "V.AUX", "MUSIC"),
+    "PC": SourceDescriptor("PC", "PC", "PC", "MUSIC"),
     "linein": STANDARD["linein"],
     "beoradio": STANDARD["beoradio"],
 }

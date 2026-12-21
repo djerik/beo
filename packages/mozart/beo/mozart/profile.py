@@ -174,7 +174,7 @@ class ProductProfile:
         ``labels`` carries the names the app has renamed items to, which a real
         product persists. Without that the rename runs on every connection.
         """
-        return {
+        items = {
             REMOTE_ROOT_ID: {
                 "id": REMOTE_ROOT_ID,
                 "label": self.root_label,
@@ -187,6 +187,36 @@ class ProductProfile:
                             "source": {"value": self.root_source_value}},
             },
         }
+        previous = self._first_items(items, labels)
+        for _slot, item_id, name in self.plain_sources:
+            name = labels.get(item_id, name)
+            if previous == REMOTE_ROOT_ID:
+                items[previous]["firstChildMenuItemId"] = item_id
+            else:
+                items[previous]["nextSiblingMenuItemId"] = item_id
+            items[item_id] = {
+                "id": item_id,
+                "label": name,
+                "available": True,
+                "fixed": False,
+                "disabled": False,
+                "dynamicList": "none",
+                "parentMenuItemId": REMOTE_ROOT_ID,
+                # The app lists a source only when its content URI starts with
+                # a name on its whitelist, and a tuner is not on it. Line-in
+                # is: a plain source with a name and nothing to browse.
+                "content": {"contentUri": "lineIn", "label": name,
+                            "categories": ["music"],
+                            "source": {"value": "lineIn"}},
+                "actionList": [{"type": "triggerContent", "contentId": "lineIn"}],
+            }
+            previous = item_id
+        return items
+
+    def _first_items(self, items: Dict[str, dict], labels: Dict[str, str]) -> str:
+        """Add the menu items that come before the plain sources, and return
+        the id of the last of them: the root, where there are none."""
+        return REMOTE_ROOT_ID
 
     def extra_routes(self, mac: str) -> Dict[str, Callable[[], dict]]:
         """GET routes only this product answers. A speaker adds none."""

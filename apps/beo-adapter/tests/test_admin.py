@@ -171,6 +171,119 @@ def test_what_the_other_products_are_told_is_a_setting(tmp_path, monkeypatch):
 
 
 def test_the_identity_the_configuration_asks_for():
-    assert admin.networklink_identity({}) == ("", "", "")
+    assert admin.networklink_identity({}) == ("", "", "", True)
     assert admin.networklink_identity({"BEO_NL_IDENTITY": "nlml-converter"}) == (
-        "1790", "1179011", "BEOLINK_CONVERTER_NL_ML")
+        "1790", "1179011", "BEOLINK_CONVERTER_NL_ML", True)
+    assert admin.networklink_identity({"BEO_NL_IDENTITY": "nlml-converter-fields"}) == (
+        "1790", "1179011", "BEOLINK_CONVERTER_NL_ML", False)
+
+
+def test_sources_and_the_unnamed_disc_are_settings(tmp_path, monkeypatch):
+    env = admin.read_env(str(env_file(tmp_path)))
+    monkeypatch.setattr(admin, "sound_cards", lambda: CARDS)
+    monkeypatch.setattr(admin, "product_types", lambda: {"beolab-8": "Beolab 8"})
+    shown = {s["key"]: s for s in admin.settings(env)}
+    assert shown["BEO_ZONE_SOURCES"]["value"] == "one"
+    assert shown["BEO_DISC_LABEL"]["value"] == "artist"
+    assert admin.changes_for({"BEO_ZONE_SOURCES": "slots", "BEO_DISC_LABEL": "station"}, env) == {
+        "BEO_ZONE_SOURCES": "slots", "BEO_DISC_LABEL": "station"}
+    with pytest.raises(ValueError):
+        admin.changes_for({"BEO_DISC_LABEL": "title"}, env)
+    assert admin.chosen({"BEO_DISC_LABEL": "Album"}, "BEO_DISC_LABEL", admin.DISC_LABELS) == "album"
+    assert admin.chosen({"BEO_DISC_LABEL": "x"}, "BEO_DISC_LABEL", admin.DISC_LABELS) == "artist"
+
+
+def test_a_name_from_the_app_is_kept_as_the_page_would_keep_it(tmp_path, monkeypatch):
+    from beo_adapter import main
+    path = env_file(tmp_path)
+    monkeypatch.setattr(admin, "ENV_FILE", str(path))
+    monkeypatch.setattr(admin, "sound_cards", lambda: CARDS)
+    monkeypatch.setattr(admin, "product_types", lambda: {"beolab-8": "Beolab 8"})
+    assert main._save_name("Living room") is True
+    assert admin.read_env(str(path))["BEO_NAME"] == "Living room"
+    assert main._save_name('Bad "name"') is False
+    assert admin.read_env(str(path))["BEO_NAME"] == "Living room"
+
+
+def _rows(setting):
+    return {r["key"]: (r["on"], r["name"]) for r in setting["value"]}
+
+
+def test_the_machine_chooses_the_sources_and_the_owner_can_change_them(tmp_path, monkeypatch):
+    env = admin.read_env(str(env_file(tmp_path)))
+    monkeypatch.setattr(admin, "sound_cards", lambda: CARDS)
+    monkeypatch.setattr(admin, "product_types", lambda: {"beolab-8": "Beolab 8"})
+    shown = {s["key"]: s for s in admin.settings(env)}
+    assert shown["BEO_MACHINE"]["value"] == "bs9000"
+    rows = shown["BEO_SOURCES"]["value"]
+    assert [r["label"] for r in rows] == ["CD", "RADIO", "A.AUX", "A.MEM"]
+    assert _rows(shown["BEO_SOURCES"]) == {"CD": (True, ""), "RADIO": (True, ""),
+                                           "AUX_A": (False, ""), "A_MEM": (False, "")}
+    assert shown["BEO_SOURCES"]["discs"] is True
+    assert shown["BEO_SOURCES"]["disc_machines"] == ["bs9000"]
+    assert [r["has"] for r in rows] == [True, True, True, False]
+    assert [r["measured"] for r in rows] == [True, True, False, False]
+    assert set(shown["BEO_SOURCES"]["defaults"]) >= {"bs9000+", "bs3000+", "bs9000+beovision"}
+
+    sent = [dict(r) for r in rows]
+    sent[1]["on"] = False
+    sent[2].update(on=True, name="Record player")
+    assert admin.changes_for({"BEO_SOURCES": sent}, env) == {
+        "BEO_SOURCES": "-RADIO,+A.AUX,A.AUX=Record player"}
+    assert admin.changes_for({"BEO_SOURCES": rows}, env) == {}
+
+    env["BEO_SOURCES"] = "-RADIO,+A.AUX,A.AUX=Record player"
+    shown = {s["key"]: s for s in admin.settings(env)}
+    assert _rows(shown["BEO_SOURCES"])["AUX_A"] == (True, "Record player")
+    assert _rows(shown["BEO_SOURCES"])["RADIO"] == (False, "")
+
+
+def test_cd_can_be_switched_off_but_not_everything_and_names_stay_plain(tmp_path, monkeypatch):
+    env = admin.read_env(str(env_file(tmp_path)))
+    monkeypatch.setattr(admin, "sound_cards", lambda: CARDS)
+    monkeypatch.setattr(admin, "product_types", lambda: {"beolab-8": "Beolab 8"})
+    rows = {s["key"]: s for s in admin.settings(env)}["BEO_SOURCES"]["value"]
+    no_cd = [dict(r, on=False) if r["key"] == "CD" else r for r in rows]
+    assert admin.changes_for({"BEO_SOURCES": no_cd}, env) == {"BEO_SOURCES": "-CD"}
+    env["BEO_SOURCES"] = "-CD"
+    assert {s["key"]: s for s in admin.settings(env)}["BEO_SOURCES"]["discs"] is False
+    nothing = [dict(r, on=False) for r in rows]
+    for wrong in (nothing, [dict(rows[1], name='Bad "name"')], [dict(rows[1], name="a,b")],
+                  [dict(rows[1], on="yes")], "CD", ["CD"]):
+        with pytest.raises(ValueError):
+            admin.changes_for({"BEO_SOURCES": wrong}, env)
+
+
+def test_another_machine_brings_its_own_sources(tmp_path, monkeypatch):
+    env = admin.read_env(str(env_file(tmp_path)))
+    monkeypatch.setattr(admin, "sound_cards", lambda: CARDS)
+    monkeypatch.setattr(admin, "product_types", lambda: {"beolab-8": "Beolab 8"})
+    defaults = {s["key"]: s for s in admin.settings(env)}["BEO_SOURCES"]["defaults"]
+    assert admin.changes_for({"BEO_MACHINE": "bs3000", "BEO_SOURCES": defaults["bs3000+"]}, env) == {
+        "BEO_MACHINE": "bs3000"}
+    assert admin.changes_for({"BEO_MACHINE": "none", "BEO_SOURCES": []}, env) == {
+        "BEO_MACHINE": "none"}
+
+
+def test_a_television_beside_the_machine_adds_its_sources_switched_off_but_its_own(
+        tmp_path, monkeypatch):
+    env = admin.read_env(str(env_file(tmp_path)))
+    monkeypatch.setattr(admin, "sound_cards", lambda: CARDS)
+    monkeypatch.setattr(admin, "product_types", lambda: {"beolab-8": "Beolab 8"})
+    shown = {s["key"]: s for s in admin.settings(env)}
+    assert shown["BEO_BESIDE"]["value"] == []
+    assert shown["BEO_BESIDE"]["choices"] == ["beovision", "beolab3500"]
+    rows = shown["BEO_SOURCES"]["defaults"]["bs9000+beovision"]
+    assert [(r["label"], r["on"]) for r in rows] == [
+        ("CD", True), ("RADIO", True), ("A.AUX", False), ("A.MEM", False), ("TV", True),
+        ("DTV", False), ("DVD", False), ("V.MEM", False), ("V.AUX", False), ("PC", False)]
+    assert admin.changes_for({"BEO_BESIDE": ["beolab3500", "beovision"], "BEO_SOURCES": rows},
+                             env) == {"BEO_BESIDE": "beovision,beolab3500"}
+    # a link room adds nothing to choose
+    assert ([r["label"] for r in shown["BEO_SOURCES"]["defaults"]["bs9000+beolab3500"]]
+            == ["CD", "RADIO", "A.AUX", "A.MEM"])
+    # one video master to a bus
+    with pytest.raises(ValueError):
+        admin.changes_for({"BEO_MACHINE": "beovision", "BEO_BESIDE": ["beovision"]}, env)
+    with pytest.raises(ValueError):
+        admin.changes_for({"BEO_BESIDE": ["bs3000"]}, env)

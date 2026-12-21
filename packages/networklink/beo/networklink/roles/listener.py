@@ -155,6 +155,23 @@ class ListenerRole:
             cur = self.current
         return cur is not None and cur.session is session and cur.playing.is_set()
 
+    def borrow(self, ip: str, jid: str, source_key: str, source_jid: str) -> bool:
+        """Listen to one source of the product at ``ip``, whatever it plays
+        now: the Connect a link room sends for a source it has chosen. Blocking."""
+        session = self.dial(ip, jid)
+        if session is None:
+            return False
+        with self._lock:
+            cur = self.current
+        if (cur is not None and cur.session is session and cur.source_key == source_key
+                and cur.source_jid == source_jid and cur.playing.is_set()):
+            return True
+        log.warning("borrow: %s from %s", source_key, source_jid)
+        self._connect(session, source_key, source_jid)
+        with self._lock:
+            cur = self.current
+        return cur is not None and cur.session is session and cur.playing.is_set()
+
     def leave(self) -> bool:
         """Stop listening, and tell the source so."""
         with self._lock:

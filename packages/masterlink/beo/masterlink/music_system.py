@@ -36,7 +36,7 @@ from dataclasses import dataclass, replace
 from typing import Callable, Deque, List, Optional
 
 from .bus import MlBus
-from .codec import (Beo4, Clock, PlayState, StatusInfo, Telegram, decode_clock, decode_display,
+from .codec import (AUDIO_MASTER, Beo4, Clock, PlayState, StatusInfo, Telegram, decode_clock, decode_display,
                     decode_distributed_source, decode_nak, decode_status_info,
                     request, link_room_source_request, release_audio_master, PL_DISTRIBUTED_SOURCE,
                     PL_NAK, PL_STATUS_INFO, SRC_CD)
@@ -260,7 +260,8 @@ class MusicSystem:
     def select_source(self, source: Source) -> Future: return self.submit(OpKind.SELECT_SOURCE, source)
 
     def _press(self, key: Beo4, gap_s: Optional[float] = None) -> None:
-        self.bus.press(key, source=self.profile.main.code, gap_s=gap_s)
+        main = self.profile.main
+        self.bus.press(key, source=main.code, to=main.address, dest=main.dest, gap_s=gap_s)
 
     def _status_pred(self, cond: Callable[[StatusInfo], bool]) -> Callable[[Telegram], bool]:
         def pred(tg: Telegram) -> bool:
@@ -318,7 +319,7 @@ class MusicSystem:
             si = decode_status_info(tg)
             return si is not None and si.source == source.code
         with self.bus.expect(pred) as w:
-            self.bus.press(source.select, source=source.code)
+            self.bus.press(source.select, source=source.code, to=source.address, dest=source.dest)
             tg = w.result(self.source_timeout_s)
         if tg is None:
             raise OperationFailed("select_source(%s): no 0x87 for it within %.1f s (source %s)" % (
@@ -425,18 +426,24 @@ class MusicSystem:
         return self.state
 
     # ------------------------------------------------------------ audio on the bus
+    def master_of(self, code: int) -> int:
+        """The master a source is on: the one that has it, else the audio master."""
+        source = self.profile.source_coded(code)
+        return source.address if source is not None else AUDIO_MASTER
+
     def request_distribution(self, source: Optional[int] = None) -> None:
-        """Make the machine put a source's audio onto the ML pairs (link-room request).
+        """Make the master put a source's audio onto the ML pairs (link-room request).
         Needed before capturing its audio with the ADC; see codec.link_room_source_request."""
-        self.bus.send(link_room_source_request(self.profile.main.code if source is None else source))
+        code = self.profile.main.code if source is None else source
+        self.bus.send(link_room_source_request(code, to=self.master_of(code)))
 
     # ------------------------------------------------------------ queries
-    def distributed_source(self, timeout: float = 2.0) -> Optional[int]:
+    def distributed_source(self, timeout: float = 2.0, *, master: int = AUDIO_MASTER) -> Optional[int]:
         """REQUEST_DISTRIBUTED_SOURCE (0x08): the one oracle for a source center's
         source. Returns the source byte, 0 for none, None on timeout."""
         def pred(tg: Telegram) -> bool:
             return tg.payload_type == PL_DISTRIBUTED_SOURCE and decode_distributed_source(tg) is not None
         with self.bus.expect(pred) as w:
-            self.bus.send(request(PL_DISTRIBUTED_SOURCE))
+            self.bus.send(request(PL_DISTRIBUTED_SOURCE, to=master))
             tg = w.result(timeout)
         return None if tg is None else decode_distributed_source(tg)

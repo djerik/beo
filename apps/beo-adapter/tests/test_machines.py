@@ -12,8 +12,8 @@ from beo.mozart.profile import ProductProfile, mozart_type           # noqa: E40
 from beo_adapter import main as adapter_main                         # noqa: E402
 from beo.networklink.sources import Catalog, STANDARD_SOURCES        # noqa: E402
 from beo.product.identity import ProductIdentity                     # noqa: E402
-from beo_adapter.machines import (MACHINES, NoMachine, machine_named,  # noqa: E402
-                                  profile_for, sources_for)
+from beo_adapter.machines import (LINK_ROOM, MACHINES, VIDEO, NoMachine,  # noqa: E402
+                                  machine_named, on_the_bus, profile_for, sources_for)
 
 JID = "3150.1454530.99000100@products.bang-olufsen.com"
 
@@ -50,7 +50,7 @@ def test_bs9000_is_spoken_to_through_the_bridge_every_machine_shares():
     from beo.masterlink.profiles import BS9000
     from beo_adapter.ml_bridge import MlBridge
     bridge = machine_named("bs9000").bridge("/dev/null", transport=MlTransport(), source_center=False)
-    assert type(bridge) is MlBridge and bridge.profile is BS9000
+    assert type(bridge) is MlBridge and bridge.profile == BS9000
 
 
 def test_every_machine_is_a_profile_and_only_the_9000_is_verified():
@@ -58,7 +58,8 @@ def test_every_machine_is_a_profile_and_only_the_9000_is_verified():
     assert set(MACHINES) == set(PROFILES)
     for key, machine in MACHINES.items():
         assert machine.verified == PROFILES[key].verified
-        assert len(discs(profile_for(machine, mozart_type("beolab-8")))) == 6
+        # only a machine with discs to choose between is shown them
+        assert len(discs(profile_for(machine, mozart_type("beolab-8")))) == (6 if key == "bs9000" else 0)
     assert [k for k, m in MACHINES.items() if m.verified] == ["bs9000"]
     assert [k for k, p in PROFILES.items() if p.discs is not None] == ["bs9000"]
 
@@ -80,21 +81,22 @@ def test_the_sources_are_said_once_by_the_music_system(monkeypatch):
     sources, so a machine without a radio offers none in either."""
     from dataclasses import replace
     from beo.masterlink import profiles
-    from beo_adapter.classics_adapter_profile import ClassicsAdapterProfile
+    from beo.mozart.profile import REMOTE_ROOT_ID
+    from beo_adapter.classics_adapter_profile import MENU_ITEMS
     machine = machine_named("bs4")
-    radio_id = ClassicsAdapterProfile.PLAIN_SOURCES["RADIO"][0]
+    cd_id, radio_id = MENU_ITEMS["CD"][0], MENU_ITEMS["RADIO"][0]
 
     def menu():
         return profile_for(machine, mozart_type("beolab-8")).remote_items({})
     assert [s.key for s in machine.sources] == [s.key for s in profiles.BS4.sources]
-    assert menu()[ClassicsAdapterProfile.REMOTE_SOURCE_ID]["nextSiblingMenuItemId"] == radio_id
+    assert menu()[REMOTE_ROOT_ID]["firstChildMenuItemId"] == cd_id
+    assert menu()[cd_id]["nextSiblingMenuItemId"] == radio_id
 
     cd_only = replace(profiles.BS4, sources=profiles.BS4.sources[:1])
     monkeypatch.setitem(profiles.PROFILES, "bs4", cd_only)
     assert [s.key for s in machine.sources] == ["CD"]
     assert radio_id not in menu()
-    assert "nextSiblingMenuItemId" not in menu()[ClassicsAdapterProfile.REMOTE_SOURCE_ID]
-    assert profile_for(machine, mozart_type("beolab-8")).plain_sources == ()
+    assert "nextSiblingMenuItemId" not in menu()[cd_id]
 
 
 def test_the_machine_keeps_the_chosen_mozart_type():
@@ -174,3 +176,74 @@ def test_the_version_is_what_the_installer_wrote_down(monkeypatch, tmp_path):
     assert version() == "unknown"
     written.write_text("v1.2-3-gabc1234\n", encoding="utf-8")
     assert version() == "v1.2-3-gabc1234"
+
+
+def test_a_source_switched_off_is_gone_from_the_app_and_the_other_products():
+    machine = MACHINES["bs9000"].configured("-radio")
+    assert machine.slots == ("CD",)
+    assert [s.key for s in sources_for(machine)] == ["CD"]
+    assert [p.slot for p in profile_for(machine).plain_sources] == []
+    assert [p.slot for p in profile_for(MACHINES["bs9000"]).plain_sources] == ["RADIO"]
+
+
+def test_a_9000_without_cd_is_shown_its_sources_as_a_menu():
+    machine = MACHINES["bs9000"].configured("-CD")
+    assert machine.slots == ("RADIO",) and not machine.shows_discs
+    profile = profile_for(machine)
+    assert discs(profile) == [] and [p.slot for p in profile.plain_sources] == ["RADIO"]
+    assert profile.item_number != profile_for(MACHINES["bs9000"]).item_number
+    assert machine.bus_profile.main.key == "RADIO"
+
+
+def test_not_every_source_can_be_switched_off():
+    with pytest.raises(ValueError):
+        MACHINES["bs9000"].configured("-CD,-RADIO")
+
+
+def test_a_source_switched_on_and_named_reaches_the_app_the_bus_and_the_other_products():
+    machine = MACHINES["bs9000"].configured("+A.AUX, A.AUX=Record player, CD=Beosound 9000")
+    assert [s.key for s in machine.offered] == ["CD", "RADIO", "AUX_A", "A_MEM"]
+    assert machine.slots == ("CD", "RADIO", "AUX_A")
+    assert [(s.key, s.name) for s in sources_for(machine)] == [
+        ("CD", "Beosound 9000"), ("RADIO", "RADIO"), ("AUX_A", "Record player")]
+    assert [(p.slot, p.name) for p in profile_for(machine).plain_sources] == [
+        ("RADIO", "Radio"), ("AUX_A", "Record player")]
+    assert machine.bus_profile.source_coded(0x97).key == "AUX_A"
+    assert MACHINES["bs9000"].bus_profile.source_coded(0x97) is None
+
+
+def test_an_unknown_source_in_the_setting_is_refused():
+    with pytest.raises(ValueError):
+        MACHINES["bs9000"].configured("+PHONO")
+
+def test_a_television_beside_the_machine_adds_its_own_source_and_offers_the_rest():
+    machine, alone = on_the_bus("bs9000", "beovision")
+    assert alone == () and [m.role for m in machine.others] == [VIDEO]
+    assert machine.slots == ("CD", "RADIO", "TV") and machine.shows_discs
+    tv = machine.bus_profile.source("TV")
+    assert (tv.code, tv.select, tv.address, tv.dest) == (0x0B, 0x80, 0xC0, 0x00)
+    assert [(p.slot, p.name) for p in profile_for(machine).plain_sources] == [
+        ("RADIO", "Radio"), ("TV", "TV")]
+    assert [s.source_type for s in sources_for(machine.configured("+DTV"))] == [
+        "CD", "RADIO", "TV", "SAT"]
+
+
+def test_a_television_alone_is_the_machine_and_is_shown_as_a_menu():
+    machine, _ = on_the_bus("none", "beovision")
+    assert machine.key == "beovision" and not machine.shows_discs
+    assert machine.bus_profile.main.key == "TV"
+    assert [p.slot for p in profile_for(machine).plain_sources] == ["TV"]
+
+
+def test_a_link_room_is_known_but_adds_nothing_and_alone_has_no_master():
+    machine, alone = on_the_bus("bs9000", "beolab3500")
+    assert [m.role for m in machine.others] == [LINK_ROOM]
+    assert machine.slots == ("CD", "RADIO")
+    nothing, alone = on_the_bus("none", "beolab3500")
+    assert nothing is None and [m.key for m in alone] == ["beolab3500"]
+
+
+def test_a_bus_has_one_master_of_a_kind():
+    for main, beside in (("beovision", "beovision"), ("bs9000", "bs3000"), ("bs9000", "tv")):
+        with pytest.raises(ValueError):
+            on_the_bus(main, beside)

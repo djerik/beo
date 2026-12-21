@@ -63,6 +63,11 @@ PL_STATUS_INFO = 0x87
 
 # Sources
 SRC_CD, SRC_N_MUSIC, SRC_N_RADIO, SRC_RADIO = 0x8D, 0x7A, 0xA1, 0x6F
+# Never seen in a telegram from a machine: the values the public gateway
+# protocol lists for them.
+SRC_A_MEM, SRC_A_AUX = 0x79, 0x97
+# A video master's sources, from the same list and never seen either.
+SRC_TV, SRC_V_MEM, SRC_DTV, SRC_DVD, SRC_V_AUX, SRC_PC = 0x0B, 0x15, 0x1F, 0x29, 0x33, 0x47
 
 HEARTBEAT = bytes.fromhex("8001015e000000140001f500")
 
@@ -99,7 +104,12 @@ class Beo4(enum.IntEnum):
     MUTE = 0x6C
     TV = 0x80
     RADIO = 0x81
+    V_AUX = 0x82
     A_AUX = 0x83
+    V_MEM = 0x85
+    DVD = 0x86
+    DTV = 0x8A
+    PC = 0x8B
     A_MEM = 0x91
     CD = 0x92
     N_RADIO = 0x93      # same code as PHONO on older remotes
@@ -207,9 +217,9 @@ class Telegram:
             TYPE_NAMES.get(self.typ, "%02x" % self.typ), self.payload_type, self.raw.hex(" "))
 
 
-# What a 0x20 key press is aimed at: an audio product. 0x00 is a video
-# product and 0x0F every product.
-DEST_AUDIO = 0x01
+# What a 0x20 key press is aimed at: an audio product, a video product, and
+# 0x0F every product.
+DEST_AUDIO, DEST_VIDEO = 0x01, 0x00
 
 # ---------------------------------------------------------------- builders
 def beo4_press(key: int, *, source: int = SRC_CD, frm: int = LINK_NODE, to: int = AUDIO_MASTER,
@@ -226,8 +236,8 @@ def beo4_press(key: int, *, source: int = SRC_CD, frm: int = LINK_NODE, to: int 
                           flag=0x02)
 
 
-def link_room_source_request(source: int = SRC_CD) -> Telegram:
-    """Ask the audio master, as a link room, to DISTRIBUTE a source on the bus.
+def link_room_source_request(source: int = SRC_CD, *, to: int = AUDIO_MASTER) -> Telegram:
+    """Ask a master, as a link room, to DISTRIBUTE a source on the bus.
 
     A Beo4 source press selects the source locally on the audio master; only a link-room
     request makes it put the audio onto the ML pairs. Without it the ADC sees
@@ -236,7 +246,7 @@ def link_room_source_request(source: int = SRC_CD) -> Telegram:
 
         c1 06 01 0b 00 00 00 45 07 01 | 02 <source> 00 02 01 00 00
     """
-    return Telegram.build(AUDIO_MASTER, LINK_NODE, REQ, 0x45,
+    return Telegram.build(to, LINK_NODE, REQ, 0x45,
                           bytes([0x02, source & 0xFF, 0x00, 0x02, 0x01, 0x00, 0x00]), flag=0x01)
 
 
