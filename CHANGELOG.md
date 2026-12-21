@@ -5,6 +5,8 @@ the application share one version.
 
 ## Unreleased
 
+## 0.5.0 — 2026-12-21
+
 ### Added
 
 - **What the other products are told can be tried from the page.** Under
