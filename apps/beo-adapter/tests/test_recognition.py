@@ -462,3 +462,90 @@ def test_the_display_is_left_alone_until_something_was_named(monkeypatch):
                                                 state="started"))
     facade.apply_ml_state(2, 4, "started")
     assert shown_on_display == [[]]
+
+
+def test_a_cover_is_given_from_the_product_once_it_is_kept(tmp_path):
+    from beo_adapter.recognition import Covers
+    import threading
+    asked, release, kept = [], threading.Event(), threading.Event()
+
+    def fetch(url):
+        asked.append(url)
+        release.wait(2)
+        return b"\xff\xd8picture"
+    covers = Covers(folder=str(tmp_path), get=fetch, on_kept=kept.set)
+    own = lambda path: "http://product" + path
+    url = "https://covers.example/front"
+    assert covers.address(url, own) == "" and covers.address(url, own) == ""
+    release.set()
+    assert kept.wait(2)
+    assert covers.address(url, own) == "http://product/web/cover/" + Covers.name(url)
+    assert asked == [url]
+    assert covers.address("", own) == ""
+
+
+def test_a_cover_that_cannot_be_fetched_is_given_where_it_was_found(tmp_path):
+    from beo_adapter.recognition import Covers
+    import threading
+    kept = threading.Event()
+
+    def fetch(url):
+        raise OSError("unreachable")
+    covers = Covers(folder=str(tmp_path), get=fetch, on_kept=kept.set)
+    url = "https://covers.example/front"
+    assert covers.address(url, lambda path: path) == ""
+    assert kept.wait(2)
+    assert covers.address(url, lambda path: path) == url
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_oldest_covers_go_when_more_come(tmp_path):
+    import os
+    from beo_adapter.recognition import Covers
+    covers = Covers(folder=str(tmp_path), get=lambda url: b"x", kept=2)
+    for i, url in enumerate(("https://a", "https://b", "https://c")):
+        assert covers.fetch(url)
+        os.utime(tmp_path / Covers.name(url), (1000 + i, 1000 + i))
+    covers._prune()
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(
+        Covers.name(u) for u in ("https://b", "https://c"))
+
+
+def test_a_cover_far_too_large_is_not_kept():
+    from beo_adapter import recognition
+
+    class Answer:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self, n):
+            return b"x" * n
+    import pytest
+    from unittest import mock
+    with mock.patch.object(recognition.urllib.request, "urlopen", Answer):
+        with pytest.raises(ValueError):
+            recognition._get_bytes("https://covers.example/huge", limit=10)
+
+
+def test_the_app_and_other_products_get_the_product_s_copy_of_a_cover(monkeypatch):
+    from beo.mozart import facade
+    sent = []
+    monkeypatch.setattr(facade.notifier, "send", lambda name, data: sent.append((name, data)))
+    monkeypatch.setattr(facade, "_recognized", {})
+    monkeypatch.setattr(facade, "_active", dict(facade._active, cd=2, track=3, source=None))
+    given = {"https://img.example/c.jpg": ""}
+    monkeypatch.setattr(facade, "cover_address", lambda url: given.get(url, url))
+    facade.set_recognized(2, 3, {"title": "Song", "artist": "Band", "album": "Album",
+                                 "cover": "https://img.example/c.jpg"})
+    assert sent[-1][1]["source"] == "classicsAdapter" and sent[-1][1]["art"] == []
+    assert facade.disc_words(2, 3)[3] == ""
+    given["https://img.example/c.jpg"] = "http://product/web/cover/c.jpg"
+    facade.cover_kept()
+    assert sent[-1][1]["art"][0]["url"] == "http://product/web/cover/c.jpg"
+    assert facade.disc_words(2, 3)[3] == "http://product/web/cover/c.jpg"

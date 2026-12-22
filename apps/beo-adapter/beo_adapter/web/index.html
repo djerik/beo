@@ -101,10 +101,17 @@ details.more .field { margin-top: 14px; }
 .src input[type=checkbox] { accent-color: var(--on); width: 20px; height: 20px; margin: 0; }
 .src .note { grid-column: 2 / 4; color: var(--muted); font-size: .75rem; margin-top: -4px; }
 .src .note:empty { display: none; }
+.src.inputs { grid-template-columns: 5.5rem 1fr; }
+.room .url { display: block; color: var(--muted); font-size: .75rem; word-break: break-all; }
+.own { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; display: grid; gap: 6px; }
 .beside label { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
 .beside input[type=checkbox] { accent-color: var(--on); width: 20px; height: 20px; margin: 0; }
 .rooms .room { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
 .rooms .room button { padding: 4px 10px; font-size: .85rem; }
+.rooms .room > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.rooms .room button.arrow { padding: 4px 8px; }
+.rooms .room input.room-name { flex: 1; min-width: 0; padding: 4px 8px; font-size: .9rem; }
+.rooms .room button:disabled { opacity: .3; cursor: default; }
 [hidden] { display: none !important; }
 </style>
 </head>
@@ -222,7 +229,42 @@ details.more .field { margin-top: 14px; }
       <p class="hint" id="s_discsHint"></p>
       <div class="actions"><button id="s_sourcesReset" data-t="sourcesReset">As the machine has them</button></div>
     </div>
+    <label class="switch"><span class="grow"><span data-t="sourceCenter">Be the Source Center</span><br><span class="sub" data-t="sourceCenterHint">Puts N.MUSIC and N.RADIO on the bus: what the product listens to goes into the machine. Switch it off when another product, such as a BeoSound 5, is the Source Center; N.MUSIC and N.RADIO can then be switched on above, as the machine's.</span></span><input type="checkbox" id="s_sourcecenter"></label>
   </details>
+</section>
+<section>
+  <h2 data-t="ownHead">The product's own sources</h2>
+  <p class="hint" style="margin-top:0" data-t="ownHint"></p>
+  <div id="own-rows"></div>
+  <label class="field" for="o_aux" data-t="ownAux">Output wired to the machine's aux socket</label>
+  <select id="o_aux"></select>
+  <div class="actions"><button class="pri" id="o_save" data-t="ownSave">Save the own sources</button></div>
+  <p class="sub" id="o_note"></p>
+  <div id="stations-row">
+    <label class="field" data-t="stations">Stations</label>
+    <p class="hint" style="margin-top:0" data-t="stationsHint"></p>
+    <div class="rooms" id="o_stations"></div>
+    <label class="field" for="o_query" data-t="stationSearch">Find a station</label>
+    <input type="text" id="o_query" maxlength="60">
+    <div class="actions"><button id="o_find" data-t="stationFind">Search</button></div>
+    <p class="sub" id="o_found"></p>
+    <div class="rooms" id="o_results"></div>
+  </div>
+</section>
+<section>
+  <h2 data-t="dlHead">Datalink</h2>
+  <label class="field" for="s_datalink" data-t="dlWhat">On the Datalink socket</label>
+  <select id="s_datalink"></select>
+  <p class="hint" data-t="dlHint"></p>
+  <div id="dl-try" hidden>
+    <label class="field" for="dl_value" data-t="dlTry">Send on Datalink</label>
+    <div class="row"><select id="dl_kind"><option value="dl80">DL'80</option><option value="dl86">DL'86</option></select>
+    <input type="text" id="dl_value" maxlength="140" placeholder="a9"></div>
+    <p class="hint" data-t="dlTryHint"></p>
+    <div class="actions"><button id="dl_send" data-t="dlSend">Send</button><button id="dl_reload" data-t="dlReload">Refresh</button></div>
+    <p class="sub" id="dl_note"></p>
+    <pre class="log" id="dl_seen"></pre>
+  </div>
 </section>
 <section>
   <h2 data-t="network">Other products</h2>
@@ -265,6 +307,11 @@ details.more .field { margin-top: 14px; }
   <h2 data-t="soundOut">Sound</h2>
   <label class="field" for="s_speaker" data-t="speaker">Own output, beside the machine</label>
   <select id="s_speaker"></select>
+  <div id="inputs-row" hidden>
+    <label class="field" data-t="inputs">Where each source's sound comes from</label>
+    <div class="src inputs" id="s_inputs"></div>
+    <p class="hint" data-t="inputsHint">The CD off the machine's digital output, say, and the rest off the bus. The usual input is the one the product was set up with.</p>
+  </div>
 </section>
 <section>
   <h2 data-t="appearance">Appearance</h2>
@@ -372,7 +419,8 @@ const TEXT = {
     zoneChoices: { "one": "One, for the discs", "slots": "One for each source of the machine" },
     discLabel: "A disc without a name is shown",
     discLabelHint: "Other products show the artist, a dash and the album.",
-    discChoices: { "artist": "As the artist: CD 2", "album": "As the album: CD 2", "none": "Not at all",
+    discChoices: { "artist": "As the artist: CD 2", "album": "As the album: CD 2",
+                   "both": "CD 2 as the artist, Track 2 as the album", "none": "Not at all",
                    "station": "As a radio station: CD 2" },
     sourcesHead: "Sources",
     sourcesHint: "The sources the app and other products are offered, and their names. An empty name keeps the usual one. At least one must be on.",
@@ -382,12 +430,18 @@ const TEXT = {
     machine: "Behind it", machineNone: "Nothing (a plain speaker)",
     machineHint: "The machine on Master Link. It chooses the icon and the sources; both can be changed under details.",
     beside: "Also on the bus",
-    besideHint: "A television adds its sources to the product's, its own switched on. A link room plays what its master sends it, and needs one on the bus.",
+    besideHint: "A television adds its sources to the product's, its own switched on. A link room plays what its master sends it, and needs one on the bus. The link rooms there are can be searched for below, whether this is ticked or not.",
     rooms: "Link rooms on the bus",
+    sourceCenter: "Be the Source Center",
+    sourceCenterHint: "Puts N.MUSIC and N.RADIO on the bus: what the product listens to goes into the machine. Switch it off when another product, such as a BeoSound 5, is the Source Center; N.MUSIC and N.RADIO can then be switched on above, as the machine's.",
+    srcCenter: "From another Source Center on the bus, with this product's switched off below.",
+    inputs: "Where each source's sound comes from",
+    inputsHint: "The CD off the machine's digital output, say, and the rest off the bus. The usual input is the one the product was set up with.",
+    inputUsual: "The usual input (%s)",
     roomsSearch: "Search the bus",
     roomsSearching: "Asking every address on the bus; it takes about 15 seconds.",
     roomsNone: "Nobody has answered yet. A search asks every address on the bus who is there.",
-    roomsOn: "Switch on to N.MUSIC",
+    roomsOn: "Switch on to N.MUSIC", roomName: "Name, e.g. Kitchen",
     roomsSent: "Sent. The room comes on and asks its master for N.MUSIC.",
     roomsUntried: "Not yet tried on a link room.",
     details: "Details: icon and sources",
@@ -400,10 +454,27 @@ const TEXT = {
     showing: "What it shows",
     soundOut: "Sound", speaker: "Own output, beside the machine", none: "None",
     appearance: "Appearance", themeAuto: "Automatic", themeLight: "Light", themeDark: "Dark",
+    ownHead: "The product's own sources",
+    ownHint: "Beside the machine's: an input of the Pi's, such as a record player, and internet radio. Each can also be played into the machine on a key: N.MUSIC or N.RADIO while the product is the Source Center, or A.AUX or A.MEM through an output wired to the machine's aux socket. Saved here, they come with a restart.",
+    ownLinein: "Line-In", ownRadio: "Internet radio", ownName: "Name", ownInput: "Input", ownBus: "Into the machine on",
+    busNone: "Not into the machine", ownAux: "Output wired to the machine's aux socket",
+    ownSave: "Save the own sources", ownSaved: "Saved. Restart for them to come.",
+    asItStands: "as it stands", dlSocket: "Datalink socket",
+    dlHead: "Datalink", dlWhat: "On the Datalink socket",
+    dlChoices: { off: "Nothing", beogram: "A record player (DL'80)", system: "A music system (DL'86)" },
+    dlHint: "The socket of a MasterDataTool. A record player is played as Line-In: choose the Datalink socket as its input, and choosing Line-In starts the record. A music system is chosen under Behind it, as a music system on Datalink; here it can be tried without. Comes with a restart.",
+    dlFailed: "Not sent: %s",
+    dlTry: "Send on Datalink", dlSend: "Send", dlReload: "Refresh", dlNone: "Nothing sent or heard yet.",
+    dlTryHint: "DL'80: a byte in hex, a9 plays, 95 next track, f3 track back, cb standby. DL'86: a Beo4 key in hex, 92 is CD and 0c standby, or the bits of a whole frame.",
+    stations: "Stations", stationsHint: "Found in Radio Browser. The number is the station's: a digit on the remote picks it while Radio plays.",
+    stationSearch: "Find a station", stationFind: "Search", stationAdd: "Add", stationRemove: "Remove",
+    stationPlay: "Play", stationNone: "No stations yet.", stationsFound: "%s found.",
     logging: "Logging", restartNow: "Restart right away",
     restartNowHint: "Otherwise the product restarts with the new settings when the music stops.",
     save: "Save", restart: "Restart", restarting: "Restarting…",
     restartWaiting: "Saved. The product restarts when the music stops.", nothingChanged: "Nothing changed.",
+    stationUp: "Move up", stationDown: "Move down",
+    stationStop: "Stop", previewFailed: "The browser cannot play this station; the product may still.",
     notSaved: "Not saved: %s", software: "Software", updateAnyway: "Update while music plays",
     updateAnywayHint: "The update restarts the product, and the music stops.",
     check: "Check for updates", installLatest: "Install latest", install: "Install", releases: "Releases",
@@ -459,7 +530,8 @@ const TEXT = {
     zoneChoices: { "one": "Én, til diskene", "slots": "Én for hver af maskinens kilder" },
     discLabel: "En disk uden navn vises",
     discLabelHint: "Andre produkter viser kunstneren, en streg og albummet.",
-    discChoices: { "artist": "Som kunstner: CD 2", "album": "Som album: CD 2", "none": "Slet ikke",
+    discChoices: { "artist": "Som kunstner: CD 2", "album": "Som album: CD 2",
+                   "both": "CD 2 som kunstner, Track 2 som album", "none": "Slet ikke",
                    "station": "Som radiostation: CD 2" },
     sourcesHead: "Kilder",
     sourcesHint: "De kilder, appen og andre produkter får tilbudt, og deres navne. Et tomt navn beholder det sædvanlige. Mindst én skal være slået til.",
@@ -469,12 +541,18 @@ const TEXT = {
     machine: "Bag den", machineNone: "Ingenting (en almindelig højttaler)",
     machineHint: "Maskinen på Master Link. Den vælger ikon og kilder; begge kan ændres under detaljer.",
     beside: "Også på bussen",
-    besideHint: "Et fjernsyn lægger sine kilder til produktets, med sin egen slået til. Et linkrum spiller det, dets master sender, og kræver en master på bussen.",
+    besideHint: "Et fjernsyn lægger sine kilder til produktets, med sin egen slået til. Et linkrum spiller det, dets master sender, og kræver en master på bussen. De linkrum, der er, kan søges frem herunder, uanset om dette er sat.",
     rooms: "Linkrum på bussen",
+    sourceCenter: "Vær Source Center",
+    sourceCenterHint: "Lægger N.MUSIC og N.RADIO på bussen: det, produktet lytter til, går ind i maskinen. Slå det fra, når et andet produkt, fx en BeoSound 5, er Source Center; N.MUSIC og N.RADIO kan så slås til ovenfor som maskinens.",
+    srcCenter: "Fra et andet Source Center på bussen, med dette produkts slået fra herunder.",
+    inputs: "Hvor hver kildes lyd kommer fra",
+    inputsHint: "Fx CD'en fra maskinens digitale udgang og resten fra bussen. Den sædvanlige indgang er den, produktet blev sat op med.",
+    inputUsual: "Den sædvanlige indgang (%s)",
     roomsSearch: "Søg på bussen",
     roomsSearching: "Spørger hver adresse på bussen; det tager omkring 15 sekunder.",
     roomsNone: "Ingen har svaret endnu. En søgning spørger hver adresse på bussen, hvem der er der.",
-    roomsOn: "Tænd på N.MUSIC",
+    roomsOn: "Tænd på N.MUSIC", roomName: "Navn, fx Køkken",
     roomsSent: "Sendt. Rummet tænder og beder sin master om N.MUSIC.",
     roomsUntried: "Endnu ikke prøvet på et linkrum.",
     details: "Detaljer: ikon og kilder",
@@ -487,10 +565,27 @@ const TEXT = {
     showing: "Hvad den viser",
     soundOut: "Lyd", speaker: "Egen udgang ved siden af maskinen", none: "Ingen",
     appearance: "Udseende", themeAuto: "Automatisk", themeLight: "Lys", themeDark: "Mørk",
+    ownHead: "Produktets egne kilder",
+    ownHint: "Ved siden af maskinens: en indgang på Pi'en, fx en pladespiller, og internetradio. Hver kan også spilles ind i maskinen på en tast: N.MUSIC eller N.RADIO, mens produktet er Source Center, eller A.AUX eller A.MEM gennem en udgang koblet til maskinens aux-stik. Gemt her kommer de med en genstart.",
+    ownLinein: "Line-In", ownRadio: "Internetradio", ownName: "Navn", ownInput: "Indgang", ownBus: "Ind i maskinen på",
+    busNone: "Ikke ind i maskinen", ownAux: "Udgang koblet til maskinens aux-stik",
+    ownSave: "Gem egne kilder", ownSaved: "Gemt. Genstart, så de kommer med.",
+    asItStands: "som den står", dlSocket: "Datalink-stikket",
+    dlHead: "Datalink", dlWhat: "På Datalink-stikket",
+    dlChoices: { off: "Intet", beogram: "En pladespiller (DL'80)", system: "Et musikanlæg (DL'86)" },
+    dlHint: "Stikket på en MasterDataTool. En pladespiller spilles som Line-In: vælg Datalink-stikket som dens indgang, så starter pladen, når Line-In vælges. Et musikanlæg vælges under Bag den, som musikanlæg på Datalink; her kan det prøves uden. Kommer med en genstart.",
+    dlFailed: "Ikke sendt: %s",
+    dlTry: "Send på Datalink", dlSend: "Send", dlReload: "Opdatér", dlNone: "Intet sendt eller hørt endnu.",
+    dlTryHint: "DL'80: en byte i hex, a9 spiller, 95 næste nummer, f3 nummer tilbage, cb standby. DL'86: en Beo4-tast i hex, 92 er CD og 0c standby, eller bittene i en hel ramme.",
+    stations: "Stationer", stationsHint: "Fundet i Radio Browser. Nummeret er stationens: et ciffer på fjernbetjeningen vælger den, mens Radio spiller.",
+    stationSearch: "Find en station", stationFind: "Søg", stationAdd: "Tilføj", stationRemove: "Fjern",
+    stationPlay: "Spil", stationNone: "Ingen stationer endnu.", stationsFound: "%s fundet.",
     logging: "Log", restartNow: "Genstart med det samme",
     restartNowHint: "Ellers genstarter produktet med de nye indstillinger, når musikken stopper.",
     save: "Gem", restart: "Genstart", restarting: "Genstarter…",
     restartWaiting: "Gemt. Produktet genstarter, når musikken stopper.", nothingChanged: "Intet ændret.",
+    stationUp: "Flyt op", stationDown: "Flyt ned",
+    stationStop: "Stop", previewFailed: "Browseren kan ikke spille denne station; produktet kan måske.",
     notSaved: "Ikke gemt: %s", software: "Software", updateAnyway: "Opdatér mens musikken spiller",
     updateAnywayHint: "Opdateringen genstarter produktet, og musikken stopper.",
     check: "Søg efter opdateringer", installLatest: "Installér seneste", install: "Installér", releases: "Udgivelser",
@@ -1040,10 +1135,11 @@ let view = "now";
 function show(v) {
   if (!VIEWS.includes(v)) v = "now";
   view = v;
+  if (v !== "settings" && previewing) { preview.pause(); previewing = null; }
   VIEWS.forEach(x => { $("v-" + x).hidden = x !== v; });
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.v === v));
   history.replaceState(null, "", v === "now" ? location.pathname : "#" + v);
-  if (v === "settings") { loadSettings(); loadRemotes(); loadRooms(); }
+  if (v === "settings") { loadSettings(); loadRemotes(); loadRooms(); loadOwn(); loadStations(); loadDatalink(); }
   if (v === "update") loadUpdate();
   if (v === "support") loadSupport();
   window.scrollTo(0, 0);
@@ -1080,16 +1176,44 @@ function fillSources(rows) {
   $("s_sources").replaceChildren(...rows.flatMap(r => {
     const box = document.createElement("input"), label = document.createElement("span"),
           name = document.createElement("input"), note = document.createElement("span");
-    box.type = "checkbox"; box.checked = r.on; box.dataset.key = r.key; box.onchange = discsHint;
+    box.type = "checkbox"; box.checked = r.on; box.dataset.key = r.key;
+    box.onchange = () => { discsHint(); fillInputs(); };
     label.textContent = r.label;
     name.type = "text"; name.maxLength = 24; name.value = r.name; name.placeholder = r.label;
     name.dataset.key = r.key; name.setAttribute("aria-label", r.label);
     note.className = "note";
-    note.textContent = [!r.has ? T.srcNotOwn : !r.default ? T.srcPlugged : "",
+    note.textContent = [r.center ? T.srcCenter : !r.has ? T.srcNotOwn : !r.default ? T.srcPlugged : "",
                         r.measured ? "" : T.srcUnmeasured].filter(Boolean).join(" ");
     return [box, label, name, note];
   }));
   discsHint();
+  fillInputs();
+}
+// Where each source that is on takes its sound from, kept across a change of
+// the sources above.
+let inputSetting = null;
+function fillInputs() {
+  if (!inputSetting) return;
+  const was = chosenInputs(), on = [...$("s_sources").querySelectorAll("input[type=checkbox]:checked")]
+    .map(b => b.nextElementSibling.textContent);
+  $("inputs-row").hidden = !on.length || !inputSetting.choices.length;
+  $("s_inputs").replaceChildren(...on.flatMap(label => {
+    const text = document.createElement("span"), pick = document.createElement("select");
+    text.textContent = label;
+    pick.dataset.label = label;
+    const value = was[label] ?? inputSetting.value[label.toUpperCase()] ?? "";
+    pick.replaceChildren(...[""].concat(inputSetting.choices).map(c => {
+      const o = document.createElement("option");
+      o.value = c; o.selected = c === value;
+      o.textContent = c ? c.replace(/^plughw:CARD=([^,]+),DEV=(\d+)$/, "$1 ($2)")
+                        : T.inputUsual.replace("%s", inputSetting.usual);
+      return o;
+    }));
+    return [text, pick];
+  }));
+}
+function chosenInputs() {
+  return Object.fromEntries([...$("s_inputs").querySelectorAll("select")].map(s => [s.dataset.label, s.value]));
 }
 // The app is shown discs for a machine that has them with CD on, and the
 // machine's sources as a menu otherwise. It takes a change between the two
@@ -1134,7 +1258,14 @@ async function loadRooms() {
     const row = document.createElement("div"), text = document.createElement("span");
     row.className = "room";
     text.textContent = "0x" + r.address.toString(16).padStart(2, "0") + " · " + r.kind;
-    row.append(text);
+    const name = Object.assign(document.createElement("input"),
+      { type: "text", maxLength: 24, value: r.name || "", placeholder: T.roomName, className: "room-name" });
+    name.setAttribute("aria-label", T.roomName);
+    name.onchange = async () => {
+      const res = await post("linkrooms/name", { address: r.address, name: name.value });
+      $("s_roomsNote").textContent = res.ok ? "" : T.notSaved.replace("%s", res.error || T.offline);
+    };
+    row.append(text, name);
     if (r.kind === "link room") {
       const on = document.createElement("button");
       on.textContent = T.roomsOn;
@@ -1152,6 +1283,198 @@ async function loadRooms() {
   if (j.searching) roomsTimer = setTimeout(loadRooms, 2000);
 }
 $("s_roomsSearch").onclick = async () => { await post("linkrooms/search"); loadRooms(); };
+// The product's own sources: what each is called, where its sound comes
+// from, and the key it goes into the machine on.
+const ROUTES = ["none", "N.MUSIC", "N.RADIO", "A.AUX", "A.MEM"];
+function options(sel, values, value, label) {
+  sel.replaceChildren(...values.map(v => {
+    const o = document.createElement("option");
+    o.value = v; o.textContent = label(v); o.selected = v === value;
+    return o;
+  }));
+}
+const cardName = c => c ? c.replace(/^plughw:CARD=([^,]+),DEV=(\d+)$/, "$1 ($2)") : T.none;
+async function loadOwn() {
+  const j = await fetch("own").then(r => r.ok ? r.json() : null).catch(() => null);
+  if (!j) return;
+  $("own-rows").replaceChildren(...Object.entries(j.rows).map(([slot, r]) => {
+    const box = document.createElement("div");
+    box.className = "own"; box.dataset.slot = slot;
+    const on = document.createElement("label");
+    on.className = "switch";
+    on.innerHTML = '<span class="grow"></span><input type="checkbox">';
+    on.firstChild.textContent = slot === "linein" ? T.ownLinein : T.ownRadio;
+    on.querySelector("input").checked = r.on;
+    const name = document.createElement("input");
+    name.type = "text"; name.maxLength = 24; name.value = r.name; name.placeholder = r.usual;
+    name.className = "o-name"; name.setAttribute("aria-label", T.ownName);
+    box.append(on, name);
+    if (slot === "linein") box.append(inputPicker(r.input, j));
+    const bus = document.createElement("select");
+    bus.className = "o-bus"; bus.setAttribute("aria-label", T.ownBus);
+    options(bus, ROUTES, r.bus, v => v === "none" ? T.busNone : T.ownBus + " " + v);
+    box.append(bus);
+    return box;
+  }));
+  options($("o_aux"), [""].concat(j.outputs, j.outputs.includes(j.aux) || !j.aux ? [] : [j.aux]),
+          j.aux, cardName);
+}
+// An input: the card, and how the switches in front of its converter stand.
+// The ones the card's driver has are chosen here; others written by hand,
+// a converter's registers, are kept as they are.
+function inputPicker(value, j) {
+  const wrap = document.createElement("div");
+  wrap.className = "o-input";
+  const card = document.createElement("select"), sw = document.createElement("div");
+  card.setAttribute("aria-label", T.ownInput);
+  let kept = [];
+  function show(v) {
+    const [c, ...items] = (v || "").split("|");
+    options(card, [""].concat(j.inputs, j.inputs.includes(c) || !c ? [] : [c]), c, cardName);
+    const controls = (j.switches || {})[c] || [];
+    const set = Object.fromEntries(items.map(i => [i.slice(0, i.indexOf("=")), i.slice(i.indexOf("=") + 1)]));
+    kept = items.filter(i => !controls.some(ctl => i.startsWith(ctl.name + "=")));
+    sw.replaceChildren(...controls.map(ctl => {
+      const s = document.createElement("select");
+      s.dataset.name = ctl.name; s.setAttribute("aria-label", ctl.name);
+      options(s, [""].concat(ctl.items), set[ctl.name] || "",
+              x => ctl.name + ": " + (x || T.asItStands));
+      return s;
+    }));
+    if (kept.length) sw.append(Object.assign(document.createElement("div"),
+                                             { className: "sub", textContent: kept.join(" · ") }));
+  }
+  card.onchange = () => show(card.value);
+  wrap.append(card, sw);
+  if (j.datalink && j.datalink !== "off") {
+    wrap.append(button(T.dlSocket, () => { if (card.value || j.inputs[0])
+      show(j.socket[card.value || j.inputs[0]]); }));
+  }
+  wrap.pick = () => card.value ? [card.value].concat(
+    [...sw.querySelectorAll("select")].filter(s => s.value).map(s => s.dataset.name + "=" + s.value),
+    kept).join("|") : "";
+  show(value);
+  return wrap;
+}
+async function loadDatalink() {
+  const j = await fetch("datalink").then(r => r.ok ? r.json() : null).catch(() => null);
+  $("dl-try").hidden = !j || !j.interface;
+  if (!j || !j.interface) return;
+  $("dl_kind").value = j.kind;
+  $("dl_seen").textContent = j.seen.length ? j.seen.slice().reverse().map(s =>
+    new Date(s.t * 1000).toLocaleTimeString() + (s.way === "in" ? "  <<  " : "  >>  ") + s.text).join("\n")
+    : T.dlNone;
+}
+$("dl_reload").onclick = loadDatalink;
+$("dl_send").onclick = async () => {
+  const r = await post("datalink", { kind: $("dl_kind").value, value: $("dl_value").value });
+  $("dl_note").textContent = r.ok ? "" : T.dlFailed.replace("%s", r.error || T.offline);
+  loadDatalink();
+};
+$("o_save").onclick = async () => {
+  const rows = Object.fromEntries([...document.querySelectorAll("#own-rows .own")].map(b => [
+    b.dataset.slot, { on: b.querySelector("input[type=checkbox]").checked,
+                      name: b.querySelector(".o-name").value,
+                      input: b.querySelector(".o-input") ? b.querySelector(".o-input").pick() : "",
+                      bus: b.querySelector(".o-bus").value }]));
+  const r = await post("own", { rows, aux: $("o_aux").value });
+  $("o_note").textContent = r.ok ? T.ownSaved : T.notSaved.replace("%s", r.error || T.offline);
+};
+// The stations Radio plays, by number, and the search that adds to them.
+let stationList = [];
+// A country's flag as a picture, since Windows draws the flag emoji as two
+// letters; the letters stay if the picture cannot be fetched.
+function flag(code) {
+  if (!/^[A-Za-z]{2}$/.test(code || "")) return null;
+  const img = Object.assign(document.createElement("img"), {
+    src: "https://flagcdn.com/20x15/" + code.toLowerCase() + ".png",
+    alt: code.toUpperCase(), title: code.toUpperCase(), width: 20, height: 15});
+  img.style.cssText = "vertical-align:middle;margin-right:6px";
+  img.onerror = () => img.replaceWith(code.toUpperCase() + " ");
+  return img;
+}
+function stationRow(s, buttons) {
+  const row = document.createElement("div"), text = document.createElement("span");
+  row.className = "room";
+  const shown = flag(s.country);
+  if (shown) text.append(shown);
+  text.append(s.name + (s.codec ? " · " + s.codec + (s.bitrate ? " " + s.bitrate : "") : ""));
+  // The address: under the pointer, and on a phone, which has none, by a tap.
+  text.title = s.url || "";
+  if (s.url) {
+    const where = Object.assign(document.createElement("span"),
+                                { className: "url", textContent: s.url, hidden: true });
+    text.style.cursor = "pointer";
+    text.onclick = () => { where.hidden = !where.hidden; };
+    text.append(where);
+  }
+  row.append(text, ...buttons);
+  return row;
+}
+function button(label, fn) {
+  const b = document.createElement("button");
+  b.textContent = label; b.onclick = fn;
+  return b;
+}
+// A station played on the page is heard in the browser, unless the product
+// plays the radio already: then the product changes to it.
+const preview = new Audio();
+let previewing = null, radioShown = {};
+preview.onerror = () => {
+  if (!previewing) return;
+  previewing = null; showStations(radioShown);
+  $("o_found").textContent = T.previewFailed;
+};
+function playStation(i) {
+  const url = stationList[i].url;
+  if (previewing === url) { preview.pause(); previewing = null; return showStations(radioShown); }
+  previewing = url; preview.src = url;
+  $("o_found").textContent = "";
+  preview.play().catch(() => preview.onerror());
+  showStations(radioShown);
+}
+// A station a place up or down: the list goes back whole, in its new order.
+async function moveStation(i, by) {
+  const order = stationList.slice();
+  [order[i], order[i + by]] = [order[i + by], order[i]];
+  showStations(await post("radio", { stations: order }));
+}
+function arrow(text, label, fn, off) {
+  const b = button(text, fn);
+  b.className = "arrow"; b.title = label; b.setAttribute("aria-label", label); b.disabled = off;
+  return b;
+}
+function showStations(j) {
+  radioShown = j;
+  stationList = j.stations || [];
+  $("o_stations").replaceChildren(...(stationList.length ? stationList.map((s, i) => {
+    const row = stationRow(Object.assign({}, s, { name: (i + 1) + ". " + s.name }), [
+      arrow("↑", T.stationUp, () => moveStation(i, -1), i === 0),
+      arrow("↓", T.stationDown, () => moveStation(i, 1), i === stationList.length - 1),
+      button(previewing === s.url ? T.stationStop : T.stationPlay, async () => {
+        if (j.playing) { preview.pause(); previewing = null; showStations(await post("radio", { number: i + 1 })); }
+        else playStation(i);
+      }),
+      button(T.stationRemove, async () => showStations(await post("radio",
+        { stations: stationList.filter((_, k) => k !== i) })))]);
+    if (i === j.current) row.style.fontWeight = "600";
+    return row;
+  }) : [Object.assign(document.createElement("p"), { className: "sub", textContent: T.stationNone })]));
+}
+async function loadStations() {
+  const j = await fetch("radio").then(r => r.ok ? r.json() : null).catch(() => null);
+  if (j) showStations(j);
+}
+$("o_find").onclick = async () => {
+  const q = $("o_query").value.trim();
+  if (!q) return;
+  const j = await fetch("radio/search?q=" + encodeURIComponent(q)).then(r => r.json()).catch(() => null);
+  if (!j || j.error) { $("o_found").textContent = T.notSaved.replace("%s", (j && j.error) || T.offline); return; }
+  $("o_found").textContent = T.stationsFound.replace("%s", j.stations.length);
+  $("o_results").replaceChildren(...j.stations.map(s => stationRow(s, [
+    button(T.stationAdd, async () => showStations(await post("radio", { stations: stationList.concat([s]) })))])));
+};
+$("o_query").onkeydown = e => { if (e.key === "Enter") $("o_find").click(); };
 function fillIcon(machine, value) {
   const auto = (iconSetting.auto || {})[machine] ?? iconSetting.labels[""];
   fillSelect("s_icon", Object.assign({}, iconSetting, { value }),
@@ -1172,7 +1495,10 @@ function fillSettings(j) {
   fillBeside(by.BEO_BESIDE);
   sourceDefaults = by.BEO_SOURCES.defaults;
   shownDiscs = by.BEO_SOURCES.discs; discMachines = by.BEO_SOURCES.disc_machines;
+  inputSetting = by.BEO_SOURCE_INPUTS;
+  $("s_inputs").replaceChildren();
   fillSources(by.BEO_SOURCES.value);
+  $("s_sourcecenter").checked = by.BEO_SOURCE_CENTER.value;
   iconSetting = by.BEO_ML_ICON;
   fillIcon(by.BEO_MACHINE.value, iconSetting.value);
   $("s_beolink").checked = by.BEO_BEOLINK.value;
@@ -1181,6 +1507,7 @@ function fillSettings(j) {
   fillSelect("s_nlidentity", by.BEO_NL_IDENTITY, c => T.nlChoices[c] || c);
   fillSelect("s_zonesources", by.BEO_ZONE_SOURCES, c => T.zoneChoices[c] || c);
   fillSelect("s_disclabel", by.BEO_DISC_LABEL, c => T.discChoices[c] || c);
+  fillSelect("s_datalink", by.BEO_DATALINK, c => T.dlChoices[c] || c);
   $("s_remotekeys").checked = by.BEO_REMOTE_KEYS.value;
   fillSelect("s_speaker", by.BEO_SPEAKER_DEVICE, c => c ? c.replace(/^plughw:CARD=([^,]+).*/, "$1") : T.none);
   fillSelect("s_loglevel", by.BEO_LOG_LEVEL, c => c);
@@ -1201,11 +1528,13 @@ $("saveSettings").onclick = async () => {
   const r = await post("settings", { force: $("s_force").checked, settings: {
     BEO_NAME: $("s_name").value, BEO_PRODUCT: $("s_product").value, BEO_MACHINE: $("s_machine").value,
     BEO_BESIDE: chosenBeside(), BEO_ML_ICON: $("s_icon").value, BEO_SOURCES: chosenSources(),
+    BEO_SOURCE_CENTER: $("s_sourcecenter").checked, BEO_SOURCE_INPUTS: chosenInputs(),
     BEO_BEOLINK: $("s_beolink").checked, BEO_LISTEN: $("s_listen").checked,
     BEO_ENROL: $("s_enrol").checked,
     BEO_NL_IDENTITY: $("s_nlidentity").value,
     BEO_REMOTE_KEYS: $("s_remotekeys").checked,
     BEO_ZONE_SOURCES: $("s_zonesources").value, BEO_DISC_LABEL: $("s_disclabel").value,
+    BEO_DATALINK: $("s_datalink").value,
     BEO_SPEAKER_DEVICE: $("s_speaker").value, BEO_LOG_LEVEL: $("s_loglevel").value } });
   if (r.settings) fillSettings(r);
   said(r);

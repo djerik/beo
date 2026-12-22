@@ -330,7 +330,7 @@ def test_a_borrowers_connect_goes_to_the_source_side_and_a_connectrequest_does_n
     b = BeolinkIn(IDENT, Catalog(STANDARD_SOURCES), machine=None, source=side)
     session = BorrowSession()
     b._serve(session)
-    assert len(session.handlers) == 3
+    assert len(session.handlers) == 4
     jid = session.peer_jid
     session.deliver(f"<iq id='1' type='set' from='{jid}'><Connect xmlns='beocore.player.1'>"
                     "<sourceId>CD</sourceId><connectionInfo>FPS://203.0.113.9</connectionInfo></Connect></iq>")
@@ -341,7 +341,7 @@ def test_a_borrowers_connect_goes_to_the_source_side_and_a_connectrequest_does_n
     assert side.asked == ["CD"]
     plain = BeolinkIn(IDENT, Catalog(STANDARD_SOURCES), machine=None)
     plain._serve(session := BorrowSession())
-    assert len(session.handlers) == 3
+    assert len(session.handlers) == 4
     assert session.deliver(f"<iq id='3' type='set' from='{jid}'><Connect xmlns='beocore.player.1'>"
                            "<sourceId>CD</sourceId></Connect></iq>")[0] is False, \
         "without a source side there is nobody to give it to"
@@ -357,6 +357,33 @@ def test_a_borrowers_connect_on_a_session_we_opened_to_listen_is_answered():
     session.deliver(f"<iq id='1' type='set' from='{session.peer_jid}'><Connect "
                     "xmlns='beocore.player.1'><sourceId>CD</sourceId></Connect></iq>")
     assert side.asked == ["CD"]
+
+def test_a_product_asking_what_there_is_to_join_is_told_what_the_source_side_plays():
+    """A product asked to join us asks on a session it opened itself, where
+    the listener role alone would say that nothing plays."""
+    class Role:
+        def offered(self):
+            return "the experience"
+
+    class Side(BorrowSide):
+        role = Role()
+
+    b = BeolinkIn(IDENT, Catalog(STANDARD_SOURCES), machine=None, source=Side())
+    session = BorrowSession()
+    sent = []
+    session.result = lambda st, xml: sent.append(xml)
+    b._serve(session)
+    ask = f"<iq id='1' type='set' from='{session.peer_jid}'><Experiences xmlns='beocore.player.1'></Experiences></iq>"
+    asked = []
+    real = vars(Catalog)["experiences_xml"]
+    try:
+        Catalog.experiences_xml = classmethod(lambda cls, ident, exp: asked.append(exp) or "<Experiences/>")
+        answers = session.deliver(ask)
+    finally:
+        Catalog.experiences_xml = real
+    # the session here asks every handler; a real one stops at the first that answers
+    assert asked[0] == "the experience" and sent[0] == "<Experiences/>"
+    assert answers[2] is True, "before the listener role, which answers with nothing"
 
 
 def test_the_leaders_word_of_a_change_has_the_configuration_read_again():

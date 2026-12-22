@@ -49,6 +49,8 @@ SERVICE_TYPE = "_bangolufsen._tcp.local."
 # The app's liveness ping; it marks the product offline without an answer
 # here (docs/app-protocol.md §1).
 PING_PORT = 8080
+# The port the REST API is served on, and the page with it.
+HTTP_PORT = 80
 
 # State changes to the app (docs/app-protocol.md §8).
 WS_PORT = 9339
@@ -1021,6 +1023,27 @@ OUR_TRANSPORT = "wired"
 # and cover once the release is known. Nothing here is guessed.
 _recognized = {}
 
+# The address a cover is given under, from the address it was found at: the
+# product's own copy once it has one, "" while it is being fetched.
+cover_address = lambda url: url
+
+
+def own_address(path):
+    """The address another product reaches one of this product's pages at,
+    "" off the network."""
+    try:
+        ip = get_lan_ip()
+    except OSError:
+        return ""
+    port = "" if HTTP_PORT == 80 else ":%d" % HTTP_PORT
+    return "http://%s%s%s" % (ip, port, path)
+
+
+def cover_kept():
+    """A cover has come: the app and the other products are told again."""
+    if _active["source"] is None and recognized(_active["cd"], _active["track"]):
+        notifier.send("WebSocketEventPlaybackMetadata", now_metadata())
+
 
 def set_recognized(cd, track, shown):
     """A track has been named, or named better. The app and the machine's
@@ -1101,10 +1124,11 @@ def cd_metadata(cd, track):
     if heard:
         track_title = " – ".join(x for x in (heard.get("artist"), heard.get("title")) if x)
         artist, album = heard.get("artist") or artist, heard.get("album") or album
-        if heard.get("cover"):
+        cover = cover_address(heard.get("cover") or "")
+        if cover:
             # The app draws its own disc for a source named classicsAdapter
             # and shows the cover for any other (docs/app-protocol.md §7).
-            art, source = [heard["cover"]] * 2, "cd"
+            art, source = [cover] * 2, "cd"
 
     # The app reads every digit in the title as the disc number; a digit in the
     # track name crashes the player.
@@ -1134,8 +1158,9 @@ def cd_metadata(cd, track):
 def now_metadata():
     """What is playing, for the app: the disc and track, or the plain source.
 
-    A plain source carries the same fields with nothing in them: the machine
-    says which source it is on and not what plays there.
+    A plain source of the machine's carries the same fields with nothing in
+    them: the machine says which source it is on and not what plays there.
+    One of the product's own, a station, says what it is told.
     """
     meta = cd_metadata(_active["cd"], _active["track"])
     plain = plain_source(_active["source"])
@@ -1143,11 +1168,43 @@ def now_metadata():
         return meta
     # A product without discs has no disc to fall back on: with no source on
     # it says nothing is playing.
-    meta.update(albumName="", artistName="", title=plain.name if plain else "",
-                track=0, trackCount=0, art=[], id=0,
+    told = plain_playing(plain.slot) if plain else {}
+    art = cover_address(told.get("art", "")) if told.get("art") else ""
+    meta.update(albumName=told.get("name", "") if told.get("live") else "",
+                artistName=told.get("artist", ""),
+                title=_without_digits(told.get("title", "")) or told.get("name")
+                or (plain.name if plain else ""),
+                track=0, trackCount=0, id=0,
+                art=[{"key": "512x512", "size": "large", "type": "image", "hasLocalImage": False,
+                      "url": art}] if art else [],
                 source="lineIn" if plain else "",
                 sourceInternalId=plain.slot.lower() if plain else "", uri="")
     return meta
+
+
+# What plays on a source of the product's own, by slot: the station's name and
+# picture, and the artist and title it says, as {name, artist, title, live, art}.
+_plain_playing = {}
+
+
+def plain_playing(slot):
+    return _plain_playing.get(slot, {})
+
+
+def set_plain_playing(slot, **told):
+    """What plays on a source of the product's own; the app and the other
+    products hear of it when it is the one that plays."""
+    if _plain_playing.get(slot) == told:
+        return
+    _plain_playing[slot] = dict(told)
+    if _active["source"] == slot:
+        notifier.send("WebSocketEventPlaybackMetadata", now_metadata())
+
+
+# A source of the machine's, by its code on the bus, that is one of the
+# product's own sources played into the machine through it: fn(code) is True
+# when the product has taken it on.
+own_bus_source = lambda code: False
 
 
 def progress_ticker():
@@ -1322,7 +1379,8 @@ ZONE_SOURCES = "one"
 _SLOT_TYPES = {"CD": ("CD", 146), "RADIO": ("RADIO", 129),
                "AUX_A": ("A.AUX", 131), "A_MEM": ("A.MEM", 145),
                "TV": ("TV", 128), "DTV": ("SAT", 138), "DVD": ("DVD", 134),
-               "V_MEM": ("V.MEM", 133), "V_AUX": ("V.AUX", 130), "PC": ("PC", 139)}
+               "V_MEM": ("V.MEM", 133), "V_AUX": ("V.AUX", 130), "PC": ("PC", 139),
+               "N_RADIO": ("N.RADIO", 147), "N_MUSIC": ("N.MUSIC", 148)}
 
 # The names the owner gave the machine's sources, by slot.
 SOURCE_NAMES = {}
@@ -1387,8 +1445,9 @@ def activate_zone_source(source_id):
 
 # Where an unnamed disc's number goes in what other products are told plays.
 # A screen shows the artist, a dash and the album: "artist" and "album" put it
-# there, "none" leaves both empty, and "station" tells it the way a radio is
-# told, the disc as the station and the track as what plays now.
+# there, "both" puts the disc as the artist and the track as the album, "none"
+# leaves both empty, and "station" tells it the way a radio is told, the disc
+# as the station and the track as what plays now.
 DISC_LABEL = "artist"
 
 
@@ -1397,9 +1456,10 @@ def disc_words(cd, track):
     heard = recognized(cd, track) or {}
     label = f"CD {cd}" if cd else ""
     return (heard.get("title") or (f"Track {track}" if track else ""),
-            heard.get("artist") or (label if DISC_LABEL == "artist" else ""),
-            heard.get("album") or (label if DISC_LABEL == "album" else ""),
-            heard.get("cover") or "")
+            heard.get("artist") or (label if DISC_LABEL in ("artist", "both") else ""),
+            heard.get("album") or (label if DISC_LABEL == "album"
+                                   else f"Track {track}" if DISC_LABEL == "both" and track else ""),
+            cover_address(heard.get("cover") or ""))
 
 
 def disc_station(cd, track):
@@ -1551,8 +1611,13 @@ class BeoNotify:
         else:
             item = _active["source"].lower()
             plain = plain_source(_active["source"])
-            now_playing = {"name": plain.name, "genre": "", "country": "", "languages": "",
-                           "image": [], "liveDescription": "", "stationId": item,
+            told = plain_playing(plain.slot)
+            art = cover_address(told.get("art", "")) if told.get("art") else ""
+            now_playing = {"name": told.get("name") or plain.name, "genre": "", "country": "",
+                           "languages": "",
+                           "image": [{"url": art, "size": "large", "mediatype": "image/jpeg"}]
+                           if art else [],
+                           "liveDescription": told.get("live", ""), "stationId": item,
                            "playQueueItemId": item}
             progress = {"state": state, "position": 0, "playQueueItemId": item}
         return {"source": ("SOURCE", "source",
@@ -2650,7 +2715,8 @@ def run(argv=None, ml_backend=None, beolink_out_factory=None, profile=None):
     host = re.sub(r"[^A-Za-z0-9]+", "-", a.name or "").strip("-") or PROFILE.host_prefix
     HOSTNAME = host + "-" + SERIAL + ".local."
     ip = a.ip or get_lan_ip()
-    global OUR_TRANSPORT
+    global OUR_TRANSPORT, HTTP_PORT
+    HTTP_PORT = a.port
     try:
         with open("/proc/net/route") as f:
             ifaces = {l.split()[0] for l in f.read().splitlines()[1:] if l.split()}

@@ -162,6 +162,27 @@ else
   echo "   product, there is simply nothing on the other side of it yet."
 fi
 
+# A MasterDataTool v1 splits its Datalink socket's one wire in two and puts
+# them on two pins, which the kernel reads and drives as an infrared receiver
+# and sender; a third pin, low, turns the receiving side on. A v2's
+# controller does it all itself.
+if [ "$ML_INTERFACE" = mdt1 ] && [ -f "$BOOTCFG" ]; then
+  echo "== Datalink"
+  if grep -q '^dtoverlay=gpio-ir-tx' "$BOOTCFG"; then
+    echo "   the Datalink pins are on in $BOOTCFG"
+  else
+    echo "   a MasterDataTool v1 has a Datalink socket, for a record player or a music"
+    echo "   system; the Pi reaches it through three lines in $BOOTCFG"
+    if [ "$(ask '   turn the Datalink pins on (yes / no)' no)" = "yes" ]; then
+      sudo cp -n "$BOOTCFG" "$BOOTCFG.before-datalink"
+      printf '\n[all]\ndtoverlay=gpio-ir,gpio_pin=9\ndtoverlay=gpio-ir-tx,gpio_pin=10,invert=1\ngpio=12=op,dl\n' \
+        | sudo tee -a "$BOOTCFG" >/dev/null
+      echo "   on from the next start; the file as it was is $BOOTCFG.before-datalink."
+      echo "   What is on the socket is chosen on the product's page."
+    fi
+  fi
+fi
+
 choose_ml_port() {   # -> ML_PORT: the bus's serial port, or nothing for no bus
   local p
   p="$(ask "   the serial port the MasterLink interface is on (a path, or none)" "${ML_PORT:-none}")"

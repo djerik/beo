@@ -72,6 +72,8 @@ SLOT_KEYS: Dict[str, Tuple[IrMapping, ...]] = {
     "V_MEM": _ir((0, 0, 133), (11, 0, 133)),
     "V_AUX": _ir((0, 0, 130), (11, 0, 130)),
     "PC": _ir((0, 0, 139), (11, 0, 139)),
+    "N_RADIO": _ir((0, 0, 147), (11, 0, 147)),
+    "N_MUSIC": _ir((0, 0, 148), (11, 0, 148)),
 }
 _slot_keys = False
 
@@ -187,6 +189,9 @@ SOURCES: Dict[str, SourceDescriptor] = {
     "V_MEM": SourceDescriptor("V_MEM", "V.MEM", "V.MEM", "MUSIC"),
     "V_AUX": SourceDescriptor("V_AUX", "V.AUX", "V.AUX", "MUSIC"),
     "PC": SourceDescriptor("PC", "PC", "PC", "MUSIC"),
+    # What another Source Center on the bus plays to the machine.
+    "N_RADIO": SourceDescriptor("N_RADIO", "N.RADIO", "N.RADIO", "RADIO"),
+    "N_MUSIC": SourceDescriptor("N_MUSIC", "N.MUSIC", "N.MUSIC", "MUSIC"),
     "linein": STANDARD["linein"],
     "beoradio": STANDARD["beoradio"],
 }

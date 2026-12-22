@@ -51,7 +51,8 @@ a plain speaker that answers everything and has nothing to play. `bs3000`,
 `bs3200`, `bs4` and `bc2` are there to be tried and have not been run against
 a machine: each is taken to have one disc and a radio, and the app is shown
 them as a menu of sources, CD and Radio. `beovision` is a television as the
-video master, shown as a menu with TV in it. A
+video master, shown as a menu with TV in it. `beosystem` is a music system
+on Datalink rather than the bus, described with `BEO_DATALINK` below. A
 configuration written before this setting existed has no such line, and a bus
 is then taken to have a BeoSound 9000 on it.
 
@@ -61,8 +62,14 @@ a television's sources to the product's: TV switched on, and DTV, DVD, V.MEM,
 V.AUX and PC switched off until the owner says what is plugged in. A key for
 one of them goes to the video master, and its sound, when it is the one on
 the bus, is what the product streams; a listener hears it after the picture.
-`beolab3500` is a BeoLab 3500 as a link room: it plays what its master sends
-it, and the product leaves it to that master. Without a master on the bus it
+`linkroom` is a link room, such as a BeoLab 3500 or a BeoLink Active or
+Passive (`beolab3500`, its earlier name, is still read): it plays what its
+master sends it, and the product leaves it to that master. A BeoLink PC 2 in
+its usual option 6 is a link room too, and also puts the computer's music on
+the bus as N.MUSIC: with one there, the product is not the Source Center.
+Whether it answers the search below as a link room is not known. Saying a
+link room is there changes nothing else; the search below finds the link rooms there are either
+way. Without a master on the bus it
 has nothing to play from this product, which is not a master, and the log
 says so. With no `BEO_MACHINE`, a television beside is the machine. Two
 masters of a kind are refused.
@@ -76,7 +83,10 @@ room on, and the room asks its master for the source. With a 9000 as the
 master, that comes back to the product as the machine asking for N.MUSIC.
 The search answers on `GET /web/linkrooms` and is started with
 `POST /web/linkrooms/search`; `POST /web/linkrooms/on` with an address and a
-source (N.MUSIC, N.RADIO, CD or RADIO) switches a room on. None of it has
+source (N.MUSIC, N.RADIO, CD or RADIO) switches a room on. A room found can
+be given a name, such as Kitchen, which is kept by its address in
+`link-rooms.json` beside the radio's stations (`POST /web/linkrooms/name`
+with an address and a name; an empty name takes it away). None of it has
 been tried on a link room.
 
 When the machine asks for N.MUSIC or N.RADIO by itself, from its own remote or
@@ -96,8 +106,10 @@ has by itself, comma by comma. A source is named by what the remote calls it:
 `+A.AUX` switches one on, `-RADIO` switches one off, and `A.AUX=Record player`
 gives it a name. Empty, the default, is the machine's own choice: a 9000 shows
 CD and RADIO. The sources an audio master can have are CD, RADIO, A.AUX and
-A.MEM, and a video master's TV, DTV, DVD, V.MEM, V.AUX and PC. A 9000 has an aux socket, so A.AUX is listed for it as a source that
-plays when something is plugged in; A.MEM it does not have. A source switched
+A.MEM, with N.RADIO and N.MUSIC from a Source Center on the bus, and a video
+master's TV, DTV, DVD, V.MEM, V.AUX and PC. A 9000 has an aux socket, so
+A.AUX is listed for it as a source that plays when something is plugged in;
+a 9000 has been seen to answer A.MEM too, with the same socket. A source switched
 on shows in the app's menu, in what other products are offered, under the
 converter's own slot name (`AUX_A` for A.AUX), and in the BeoZone list. A name
 is used in all three; without one, a source keeps the name it has always had.
@@ -111,6 +123,44 @@ television's sources are the ones the public gateway protocol lists; none has
 been seen from a machine, and the log says so at start. A selection the machine does not answer logs the source
 it is on instead. A line the product cannot read is ignored, and the machine's
 own choice is used.
+
+`BEO_SOURCE_CENTER=off` leaves N.MUSIC and N.RADIO to another product on the
+bus, such as a BeoSound 5. The product then does not answer as the Source
+Center: what it listens to no longer goes into the machine, and the machine
+asking for N.MUSIC is answered by the other. N.RADIO and N.MUSIC can then be
+switched on in `BEO_SOURCES` as sources of the machine's: their key goes to
+the master, and their sound is taken off the bus, like A.AUX. While the
+product is the Source Center, the default, they are not shown as the
+machine's, and the log says so when they are switched on.
+
+`BEO_SOURCE_INPUTS` is the input a source's sound is taken from where it is
+not `BEO_CAPTURE_DEVICE`, source by source with a semicolon between them:
+`CD=plughw:CARD=Digital,DEV=0` takes the CD off a card fed from the machine's
+digital output, and the rest stays on the usual input. A digital output may
+carry only the CD, and then the other sources are best taken off the bus. The
+input changes when the source does, and the listeners stay. The page lists
+the inputs the Pi has under *Sound*, for each source that is on.
+
+The product can have two sources of its own, which every product can play:
+Line-In, the sound of one of the Pi's inputs, and Internet radio. They are
+switched on under *The product's own sources*, and kept in
+`/etc/beo/own-sources.json` (`BEO_OWN_SOURCES_FILE`). Each can also go into
+the machine, on a key of the bus: N.MUSIC or N.RADIO while the product is the
+Source Center, or A.AUX or A.MEM through one of the Pi's outputs wired to the
+machine's aux socket, named `BEO_AUX_DEVICE` and chosen on the page. A source
+on a key is started by that key from the machine's remote as well, and stops
+when the machine goes to another source or to standby. Without a key the
+source only plays to the other products.
+
+The radio's stations are kept in `/etc/beo/radio.json` (`BEO_RADIO_FILE`)
+and are found on the page in the Radio Browser directory; the page shows each
+station's flag from flagcdn.com. *Play* beside a station plays it in the
+browser, to hear it before it is kept; while the product plays Internet radio
+it changes the product to that station instead. The arrows beside a station
+move it up and down the list, and so change its number. On a key, the
+remote's digits choose a station by its number, 1 to 9 and 0 for the tenth,
+and the arrows go to the next or the one before. The
+title the station sends is shown as what plays.
 
 The product's page has the machine under *Behind it*, what else is there under
 *Also on the bus*, and the icon and the sources under *Details*: a row for each source, with a switch and a name. A
@@ -135,6 +185,42 @@ it follows `BEO_MACHINE`, `none` sends no icon, and `bs9000`, `bc2`, `bs5`,
 off a converter; the other three follow their pattern and have not. A
 BeoSound 3200 is drawn as a 3000, which the converter has and the 3200 looks
 like. The product's page sets it.
+
+`BEO_DATALINK` says what is on the interface's Datalink socket: `off`, the
+default, `beogram` for a record player on Datalink '80, or `system` for a
+music system on Datalink '86. A MasterDataTool v1 reaches the socket through
+three lines in the Pi's start-up file, which the installer offers to add:
+`dtoverlay=gpio-ir,gpio_pin=9`, `dtoverlay=gpio-ir-tx,gpio_pin=10,invert=1`
+and `gpio=12=op,dl`. The kernel then reads and drives the wire as an
+infrared receiver and sender without a carrier. A v2's controller does it
+itself, on the port the bus is on. Under *Datalink* the page sends a byte or
+a frame and shows what went each way, for finding out what a product
+answers.
+
+A record player is played as Line-In. Its input is the socket: on a
+MasterDataTool the socket's sound goes into the same converter as the bus's,
+through a switch, and the input is written as the card with the switch after
+a bar, `plughw:CARD=sndrpihifiberry,DEV=0|ADC Left Capture Source=VINL4[SE]|ADC
+Right Capture Source=VINR4[SE]`. A switch is one of the card's mixer controls, or where the
+driver has none a register of the converter's, `i2c:1:0x4a:0x06=0x48`; each
+is set while the input is heard and put back after. The page lists the
+switches each card has, and *Datalink socket* fills them in. Choosing Line-In
+then starts the record, the arrows move between tracks, and pause, another
+source or standby stop it. The record player started by hand starts Line-In,
+and stopped leaves it paused. The bytes are those a Beogram has been seen to
+take: `a9` plays, `95` and `f3` move a track, `cb` is standby. It says `fc`
+when it starts and `f1` on its standby key, and the `c3`, `c5` and `ce` of
+other record players are taken the same way.
+
+A music system on Datalink is chosen as the machine, `BEO_MACHINE=beosystem`:
+a BeoSystem or BeoCenter from before Master Link, with CD and RADIO, and the
+tape deck as A.MEM. It is told the Beo4's keys, each as 17 bits to the music
+system, and its sound is taken from the socket unless `BEO_SOURCE_INPUTS`
+says otherwise. Standby goes to all. Its status says what it plays, and a
+source chosen on the music system itself is followed. An own source goes into
+it on A.AUX or A.MEM through the output named for the aux socket, which on a
+MasterDataTool is the same card; it wakes muted to that, and is told to
+sound. None of this has been run against a record player or a music system.
 
 `BEO_BACKEND` is `masterlink` when the machine is on the bus, and `none` when
 no bus is attached. `BEO_MACHINE=bs9000` with `BEO_BACKEND=none` shows the
@@ -167,7 +253,15 @@ known; the speakers get the same. MusicBrainz's answers and what each slot
 held are kept in `/var/lib/beo/recognition.json` (`BEO_RECOGNITION_CACHE`),
 so a disc played again is named the moment a track begins and confirmed by
 a single snippet; after the product was switched off that is only taken as
-expected, since discs may have been changed. The installer puts Shazam's library in
+expected, since discs may have been changed.
+
+A cover is found in the Cover Art Archive, which passes each request on
+twice and takes seconds to answer, over https only. The product fetches it
+once, keeps it in `/var/lib/beo/covers` (`BEO_COVER_DIR`), the latest 200,
+and gives the app and the other products its own copy over plain http at
+`/web/cover/`. Until it is fetched no cover is shown; one that cannot be
+fetched is given at the archive's address. With the page switched off
+(`--web off`) the archive's address is always given. The installer puts Shazam's library in
 `/opt/beo/recognition` whether the setting is on or not; nothing is sent
 until it is.
 
@@ -240,7 +334,8 @@ selects that disc.
 
 `BEO_DISC_LABEL` is where a disc without a name is put in what other products
 are told plays; a screen shows the artist, a dash and the album. `artist`, the
-default, puts "CD 2" as the artist, `album` as the album, and `none` leaves
+default, puts "CD 2" as the artist, `album` as the album, `both` puts "CD 2" as
+the artist and "Track 2" as the album, and `none` leaves
 both empty. `station` tells it the way a radio is told: the disc as the
 station and the track, or the artist and title once recognised, as what plays
 now. A recognised disc keeps its artist and album in every case but

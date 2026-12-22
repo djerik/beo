@@ -177,7 +177,7 @@ class BeolinkIn:
         # Answered on every session, the ones we open to listen as well: a
         # product we have listened to asks for our source on the session it
         # still has with us.
-        self.role.first_handlers += [self._borrow, self._changed]
+        self.role.first_handlers += [self._borrow, self._changed, self._playing]
         self.server = Server(ident, self._serve)
         self.configuration = configuration.Mirror(ident, on_own_missing=self._entry_missing)
         self._enrolling = threading.Lock()
@@ -227,6 +227,16 @@ class BeolinkIn:
         if (self.source is not None and "<Connect" in xml and "<ConnectRequest" not in xml
                 and st.type == "set"):
             return self.source.accept(session, st)
+        return False
+
+    def _playing(self, session, st) -> bool:
+        """What plays here, for a product that asks what there is to join: one
+        we asked to join us opens a session of its own and asks on it, and
+        the listener role, which knows no source, would answer nothing."""
+        if self.source is not None and "<Experiences" in st.xml and st.type in ("get", "set"):
+            log.info("<< Experiences from %s", st.from_jid or session.peer_jid or "?")
+            session.result(st, Catalog.experiences_xml(self.ident, self.source.role.offered()))
+            return True
         return False
 
     def _changed(self, session, st) -> bool:

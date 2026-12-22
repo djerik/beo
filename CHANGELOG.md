@@ -5,6 +5,51 @@ the application share one version.
 
 ## Unreleased
 
+### Added
+
+- **Another Source Center on the bus.** Under *Details*, *Be the Source
+  Center* can be switched off when another product, such as a BeoSound 5,
+  puts N.MUSIC and N.RADIO on the bus. They can then be switched on as
+  sources of the machine's, selected at the master and taken off the bus.
+  Not tried with a BeoSound 5.
+- **Each source's sound from its own input.** Under *Sound*, each source that
+  is on can take its sound from another input than the usual one: the CD off
+  a card fed from the machine's digital output, say, and A.AUX off the bus.
+  The listeners stay when the input changes. Not tried on a Pi.
+- **A disc without a name as artist and album.** "CD 2" as the artist and
+  "Track 2" as the album, which a screen shows as "CD 2 - Track 2".
+- **The product's own sources: Line-In and Internet radio.** Under *The
+  product's own sources*, one of the Pi's inputs and internet radio can be
+  switched on as sources of the product's own, which every product can play.
+  Each can also go into the machine on N.MUSIC, N.RADIO, A.AUX or A.MEM, and
+  is then started from the machine's remote too, with the digits choosing a
+  station. Stations are found on the page in the Radio Browser directory, and
+  the station's title is shown as what plays. *Play* beside a station plays it
+  in the browser, or changes the product to it while Internet radio plays,
+  and the arrows move a station up and down the list. Tried without a
+  machine only.
+- **Datalink.** Under *Datalink* the product's page says what is on the
+  socket of a MasterDataTool, v1 or v2: a record player, played as Line-In,
+  which choosing Line-In starts and the remote's arrows step through; or a
+  music system from before Master Link, chosen as the machine, which is told
+  the Beo4's keys and whose sound is taken from the socket. The page can send
+  a byte or a frame and shows what went each way. Not tried on any of them.
+- **An input behind a switch.** An input can name the switches in front of
+  the card's converter, such as the MasterDataTool's choice between the bus
+  and the Datalink socket; they are set while it is heard and put back after.
+
+### Changed
+
+- **A link room, not only a BeoLab 3500.** *Also on the bus* says a link room,
+  which a BeoLink Active or Passive is as well; `beolab3500` is still read.
+  A link room found on the bus can be given a name.
+
+- **Covers come from the product.** A recognised disc's cover is fetched once
+  and kept on the product, and the app and the other products get it from
+  there over plain http, instead of each fetching it from the archive, which
+  takes seconds and only answers over https. Whether a product that showed no
+  cover before shows this one has not been tried.
+
 ## 0.5.0 — 2026-12-21
 
 ### Added

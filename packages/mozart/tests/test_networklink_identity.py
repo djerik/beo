@@ -44,6 +44,7 @@ def test_described_as_a_converter_under_the_app_s_jid(converter):
 
 @pytest.mark.parametrize("label, words", [
     ("artist", ("Track 5", "CD 2", "")), ("album", ("Track 5", "", "CD 2")),
+    ("both", ("Track 5", "CD 2", "Track 5")),
     ("none", ("Track 5", "", "")), ("station", ("Track 5", "", ""))])
 def test_where_an_unnamed_disc_goes(monkeypatch, label, words):
     monkeypatch.setattr(facade, "recognized", lambda cd, track: None)

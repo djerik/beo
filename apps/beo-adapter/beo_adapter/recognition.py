@@ -30,6 +30,7 @@ A track Shazam names as something else makes the slot start over.
 """
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import logging
@@ -67,6 +68,12 @@ TAP = "recognition"
 # is not worth closing and reopening it for.
 RELEASE_S = 30.0
 CACHE_PATH = os.environ.get("BEO_RECOGNITION_CACHE", "/var/lib/beo/recognition.json")
+
+COVER_DIR = os.environ.get("BEO_COVER_DIR", "/var/lib/beo/covers")
+# A cover is a picture of a few tens of kilobytes; one far larger is not kept.
+COVER_MAX_BYTES = 512 * 1024
+# The covers kept on the product: the oldest goes when another comes.
+COVERS_KEPT = 200
 
 SHAZAM_PYTHON = os.environ.get("BEO_SHAZAM_PYTHON", "/opt/beo/recognition/bin/python")
 USER_AGENT = "beo-adapter/0.1 ( https://github.com/djerik/beo )"
@@ -152,6 +159,115 @@ class Store:
                 os.replace(tmp, self.path)
             except OSError as e:
                 log.warning("recognition: %s could not be written: %s", self.path, e)
+
+
+# ---------------------------------------------------------------- covers
+def _get_bytes(url: str, timeout: float = 20.0, limit: int = COVER_MAX_BYTES) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        data = r.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("larger than %d bytes" % limit)
+    return data
+
+
+class Covers:
+    """Covers kept on the product and handed out from it.
+
+    The archive a cover is found in passes each request on twice and takes
+    seconds to answer, over https only, and every product that shows the
+    cover would ask it again. Fetched once and kept here, the cover is a
+    local picture over plain http. Until it is here, no cover is given; when
+    it cannot be fetched, the archive's own address is."""
+
+    def __init__(self, folder: str = COVER_DIR, get: Callable[[str], bytes] = _get_bytes,
+                 kept: int = COVERS_KEPT, on_kept: Optional[Callable[[], None]] = None):
+        self.folder, self.get, self.kept, self.on_kept = folder, get, kept, on_kept
+        self._lock = threading.Lock()
+        self._fetching: set = set()
+        self._failed: set = set()
+
+    @staticmethod
+    def name(url: str) -> str:
+        return hashlib.sha1(url.encode("utf-8")).hexdigest()[:20] + ".jpg"
+
+    def path(self, name: str) -> Optional[str]:
+        """Where a kept cover is, None for a name that is not one."""
+        stem, ext = os.path.splitext(name)
+        if ext != ".jpg" or len(stem) != 20 or any(c not in "0123456789abcdef" for c in stem):
+            return None
+        path = os.path.join(self.folder, name)
+        return path if os.path.isfile(path) else None
+
+    def local(self, url: str) -> Optional[str]:
+        """The name the cover is kept under, "" while it is being fetched,
+        and None when it could not be: the address itself is then given."""
+        if not url:
+            return ""
+        name = self.name(url)
+        if os.path.isfile(os.path.join(self.folder, name)):
+            return name
+        with self._lock:
+            if url in self._failed:
+                return None
+            if url in self._fetching:
+                return ""
+            self._fetching.add(url)
+        threading.Thread(target=self._fetch, args=(url,), name="cover", daemon=True).start()
+        return ""
+
+    def address(self, url: str, own: Callable[[str], str]) -> str:
+        """The address the cover is given under: the product's own copy, ""
+        while it is fetched, and the address it was found at when it could
+        not be. own(path) is the address of one of the product's pages."""
+        name = self.local(url)
+        if name is None:
+            return url
+        return own("/web/cover/" + name) if name else ""
+
+    def _fetch(self, url: str) -> None:
+        ok = False
+        try:
+            ok = self.fetch(url)
+        finally:
+            with self._lock:
+                self._fetching.discard(url)
+                if not ok:
+                    self._failed.add(url)
+        if self.on_kept is not None:
+            self.on_kept()
+
+    def fetch(self, url: str) -> bool:
+        """Fetch a cover and keep it, written whole or not at all."""
+        start = time.monotonic()
+        try:
+            data = self.get(url)
+        except Exception as e:      # noqa: BLE001
+            log.info("recognition: the cover at %s could not be fetched: %s", url, e)
+            return False
+        path = os.path.join(self.folder, self.name(url))
+        try:
+            os.makedirs(self.folder, exist_ok=True)
+            with open(path + ".new", "wb") as f:
+                f.write(data)
+            os.replace(path + ".new", path)
+        except OSError as e:
+            log.warning("recognition: a cover could not be kept in %s: %s", self.folder, e)
+            return False
+        log.info("recognition: cover kept, %d bytes in %.1f s", len(data), time.monotonic() - start)
+        self._prune()
+        return True
+
+    def _prune(self) -> None:
+        try:
+            names = [n for n in os.listdir(self.folder) if n.endswith(".jpg")]
+            if len(names) <= self.kept:
+                return
+            names.sort(key=lambda n: os.path.getmtime(os.path.join(self.folder, n)))
+            for n in names[:len(names) - self.kept]:
+                os.remove(os.path.join(self.folder, n))
+        except OSError as e:
+            log.warning("recognition: old covers could not be removed: %s", e)
 
 
 # ---------------------------------------------------------------- sound

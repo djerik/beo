@@ -11,7 +11,8 @@ from dataclasses import dataclass
 from typing import Dict, Optional, Tuple
 
 from .codec import (AUDIO_MASTER, Beo4, DEST_AUDIO, DEST_VIDEO, SRC_A_AUX, SRC_A_MEM, SRC_CD,
-                    SRC_DTV, SRC_DVD, SRC_PC, SRC_RADIO, SRC_TV, SRC_V_AUX, SRC_V_MEM, VIDEO_MASTER)
+                    SRC_DTV, SRC_DVD, SRC_N_MUSIC, SRC_N_RADIO, SRC_PC, SRC_RADIO, SRC_TV,
+                    SRC_V_AUX, SRC_V_MEM, VIDEO_MASTER)
 
 
 @dataclass(frozen=True)
@@ -101,6 +102,12 @@ A_AUX = Source("AUX_A", SRC_A_AUX, Beo4.A_AUX, "A.AUX", measured=False)
 # Every source an audio master can put on the bus, in the remote's order.
 AUDIO_SOURCES = (RADIO, A_MEM, CD, A_AUX)
 
+# The sources a Source Center puts on the bus when the audio master asks it
+# for them. Selected by their key at the master, like its own.
+N_RADIO = Source("N_RADIO", SRC_N_RADIO, Beo4.N_RADIO, "N.RADIO")
+N_MUSIC = Source("N_MUSIC", SRC_N_MUSIC, Beo4.N_MUSIC, "N.MUSIC")
+NETWORK_SOURCES = (N_RADIO, N_MUSIC)
+
 
 def _video(key: str, code: int, select: Beo4, label: str = "") -> Source:
     return Source(key, code, select, label, measured=False, address=VIDEO_MASTER)
@@ -137,5 +144,10 @@ BC2 = MusicSystemProfile("bc2", "BeoCenter 2", False, CD_AND_RADIO)
 # into it switched off until the owner says it is there.
 BEOVISION = MusicSystemProfile("beovision", "BeoVision", False, (TV,), extra=VIDEO_SOURCES[1:])
 
+# A music system from before Master Link, told the same Beo4 keys over
+# Datalink '86: CD and radio, and the tape deck when one is there.
+BEOSYSTEM = MusicSystemProfile("beosystem", "BeoSystem on Datalink", False, CD_AND_RADIO,
+                               extra=(A_MEM,))
+
 PROFILES: Dict[str, MusicSystemProfile] = {p.key: p for p in (BS9000, BS3000, BS3200, BS4, BC2,
-                                                               BEOVISION)}
+                                                               BEOVISION, BEOSYSTEM)}

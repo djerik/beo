@@ -596,7 +596,7 @@ def test_an_update_is_not_started_while_music_plays_unless_forced(monkeypatch):
     assert r.status == 200 and started == [("v0.3.0", True)]
 
 
-def test_the_link_rooms_are_searched_and_switched_on_through_the_bus(monkeypatch):
+def test_the_link_rooms_are_searched_named_and_switched_on_through_the_bus(monkeypatch, tmp_path):
     from beo.mozart import facade
 
     class Bus(facade.MlBackend):
@@ -617,8 +617,18 @@ def test_the_link_rooms_are_searched_and_switched_on_through_the_bus(monkeypatch
             self.asked.append((address, source))
     bus = Bus()
     monkeypatch.setattr(facade, "_ml", bus)
+    monkeypatch.setattr(web, "_room_names_file", lambda: str(tmp_path / "link-rooms.json"))
     s, _ = stream()
-    assert json.loads(get(s, "/web/linkrooms").wfile.getvalue())["rooms"][0]["address"] == 6
+    assert json.loads(get(s, "/web/linkrooms").wfile.getvalue())["rooms"][0] == {
+        "address": 6, "kind": "link room", "telegram": "", "name": ""}
+    named = Request("/web/linkrooms/name")
+    named.command, named.body = "POST", json.dumps({"address": 6, "name": "  Kitchen  "}).encode()
+    s.serve(named, "/web/linkrooms/name")
+    assert named.status == 200
+    assert json.loads(get(s, "/web/linkrooms").wfile.getvalue())["rooms"][0]["name"] == "Kitchen"
+    named.body = json.dumps({"address": 6, "name": ""}).encode()
+    s.serve(named, "/web/linkrooms/name")
+    assert web.room_names() == {}
     r = Request("/web/linkrooms/search")
     r.command = "POST"
     s.serve(r, "/web/linkrooms/search")
@@ -632,3 +642,59 @@ def test_the_link_rooms_are_searched_and_switched_on_through_the_bus(monkeypatch
     assert bus.asked == ["search", (6, "N.MUSIC")]
     monkeypatch.setattr(facade, "_ml", None)
     assert json.loads(get(s, "/web/linkrooms").wfile.getvalue())["bus"] is False
+
+
+def test_a_kept_cover_is_served_and_nothing_else_from_its_folder(tmp_path):
+    from beo_adapter.recognition import Covers
+    s, _ = stream()
+    assert get(s, "/web/cover/0123456789abcdef0123.jpg").status == 404
+    s.covers = Covers(folder=str(tmp_path), get=lambda url: b"\xff\xd8picture")
+    url = "https://covers.example/front"
+    assert s.covers.fetch(url)
+    r = get(s, "/web/cover/" + Covers.name(url))
+    assert (r.status, r.headers["Content-Type"], r.wfile.getvalue()) == (
+        200, "image/jpeg", b"\xff\xd8picture")
+    (tmp_path / "other.txt").write_text("not a cover")
+    assert get(s, "/web/cover/other.txt").status == 404
+    assert get(s, "/web/cover/../recognition.json").status == 404
+    assert get(s, "/web/cover/0123456789abcdef0123.jpg").status == 404
+
+
+def test_the_own_sources_and_the_stations_are_set_from_the_page(tmp_path, monkeypatch):
+    from beo_adapter import admin, own_sources, radio
+    monkeypatch.setattr(own_sources, "OWN_FILE", str(tmp_path / "own.json"))
+    monkeypatch.setattr(radio, "STATIONS_FILE", str(tmp_path / "radio.json"))
+    env = {"BEO_SOURCE_CENTER": "on"}
+    monkeypatch.setattr(admin, "read_env", lambda path=None: dict(env))
+    monkeypatch.setattr(admin, "write_env", lambda changes, path=None: env.update(changes))
+    monkeypatch.setattr(admin, "capture_cards", lambda: ["plughw:CARD=Din,DEV=0"])
+    monkeypatch.setattr(admin, "sound_cards", lambda: ["plughw:CARD=Aux,DEV=0"])
+    s, _ = stream()
+
+    def post(path, body):
+        r = Request(path)
+        r.command, r.body = "POST", json.dumps(body).encode()
+        s.serve(r, path)
+        return r.status, json.loads(r.wfile.getvalue() or b"{}")
+
+    shown = json.loads(get(s, "/web/own").wfile.getvalue())
+    assert shown["inputs"] == ["plughw:CARD=Din,DEV=0"] and shown["center"] is True
+    code, body = post("/web/own", {"rows": {"linein": {"on": True, "input": "plughw:CARD=Din,DEV=0",
+                                                       "bus": "A.AUX", "name": "Record player"}},
+                                   "aux": "plughw:CARD=Aux,DEV=0"})
+    assert code == 200 and body["restart"] is True
+    assert own_sources.read_own()["linein"].bus == "A.AUX"
+    assert env["BEO_AUX_DEVICE"] == "plughw:CARD=Aux,DEV=0"
+    code, body = post("/web/own", {"rows": {"beoradio": {"on": True, "bus": "A.AUX"}}, "aux": ""})
+    assert code == 400 and "aux" in body["error"]
+
+    code, body = post("/web/radio", {"stations": [{"name": "One", "url": "http://one"},
+                                                  {"name": "Two", "url": "http://two"}]})
+    assert code == 200 and [x["name"] for x in body["stations"]] == ["One", "Two"]
+    code, body = post("/web/radio", {"number": 2})
+    assert code == 200 and body["current"] == 1
+    assert post("/web/radio", {"number": 7})[0] == 400
+    monkeypatch.setattr(radio, "search", lambda words: [{"name": words}])
+    r = Request("/web/radio/search?q=p1")
+    s.serve(r, "/web/radio/search")
+    assert json.loads(r.wfile.getvalue()) == {"stations": [{"name": "p1"}]}

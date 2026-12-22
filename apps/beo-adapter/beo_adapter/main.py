@@ -110,7 +110,7 @@ def main(argv=None) -> int:
     ap.add_argument("--beside", default=os.environ.get("BEO_BESIDE", ""),
                     help="what else is on the bus (BEO_BESIDE in the configuration), comma "
                          "by comma: beovision, a television as the video master, whose "
-                         "sources the product shows too; beolab3500, a link room")
+                         "sources the product shows too; linkroom, a link room")
     ap.add_argument("--ml", default=_default_ml_port(),
                     help="MasterLink serial port (BEO_ML_PORT in the configuration; MDT v1: "
                          "/dev/ttyUSB0, v2: /dev/serial0). 'none' = no bus attached: the "
@@ -205,7 +205,41 @@ def main(argv=None) -> int:
         except ValueError as e:
             print("BEO_SOURCES ignored: %s" % e, file=sys.stderr)
 
-    if machine is None or a.ml.strip().lower() in _OFF:
+    # The product puts N.MUSIC and N.RADIO on the bus itself unless another
+    # does: then they are the machine's sources, as any other.
+    from .admin import parse_inputs, source_center_on
+    source_center = (not a.no_source_center
+                     and source_center_on(os.environ.get("BEO_SOURCE_CENTER", "")))
+    if machine is not None:
+        machine = machine.with_source_center(source_center)
+        # The input a source's sound comes in on, where it is not the usual one.
+        from . import streaming
+        by_name = {s.name.upper(): s.key for s in machine.offered}
+        by_name.update({s.key.upper(): s.key for s in machine.offered})
+        for label, device in parse_inputs(os.environ.get("BEO_SOURCE_INPUTS", "")).items():
+            if label in by_name:
+                streaming.SOURCE_INPUTS[by_name[label]] = device
+            else:
+                log.warning("BEO_SOURCE_INPUTS: there is no source called %s", label)
+        for slot, device in streaming.SOURCE_INPUTS.items():
+            log.info("the sound of %s is taken from %s", slot, device)
+
+    datalink = None
+    if machine is not None and machine.wire == "dl86":
+        # A music system on Datalink: the wire is the machine's, and its sound
+        # comes in on the socket's pins unless a source is said to come elsewhere.
+        from . import streaming
+        from .datalink import DL86, open_datalink
+        from .switches import card_of, card_switches, datalink_input
+        datalink = open_datalink(DL86, a.ml_interface)
+        backend = machine.bridge(a.ml, datalink=datalink)
+        backend.start()
+        card = os.environ.get("BEO_CAPTURE_DEVICE", "").split("|")[0].strip() or "hw:0,0"
+        socket = datalink_input(card, "system", card_switches(card_of(card)))
+        for s in machine.offered:
+            streaming.SOURCE_INPUTS.setdefault(s.key, socket)
+        log.info("the music system's sound is taken from %s", socket)
+    elif machine is None or a.ml.strip().lower() in _OFF:
         backend = NoMachine()
     elif not os.path.exists(a.ml):
         # Left to the serial library, this is a traceback that names neither
@@ -217,8 +251,40 @@ def main(argv=None) -> int:
                   "in its start-up file" if a.ml_interface == "mdt2" else "")
         return 1
     else:
-        backend = machine.bridge(a.ml, interface=a.ml_interface, source_center=not a.no_source_center)
+        backend = machine.bridge(a.ml, interface=a.ml_interface, source_center=source_center)
         backend.start()
+
+    # Datalink: a record player or a music system on the interface's own socket.
+    wire = os.environ.get("BEO_DATALINK", "").strip().lower()
+    if datalink is None and wire in ("beogram", "system"):
+        from .datalink import DL80, DL86, open_datalink
+        from beo.masterlink.mdt2 import Mdt2Transport
+        transport = getattr(getattr(backend, "bus", None), "transport", None)
+        try:
+            datalink = open_datalink(DL80 if wire == "beogram" else DL86, a.ml_interface,
+                                     transport if isinstance(transport, Mdt2Transport) else None)
+        except Exception as e:      # noqa: BLE001
+            log.error("Datalink could not be opened: %s", e)
+
+    # The product's own sources, Line-In and Radio, in front of the machine.
+    from . import own_sources, streaming
+    own_set = own_sources.read_own()
+    stations = None
+    if own_set:
+        if own_sources.RADIO in own_set:
+            from .radio import Stations
+            stations = Stations()
+            streaming.SOURCE_INPUTS[own_sources.RADIO] = lambda: "radio:" + stations.url()
+        if own_sources.LINEIN in own_set:
+            streaming.SOURCE_INPUTS[own_sources.LINEIN] = own_set[own_sources.LINEIN].input
+        backend = own_sources.OwnSources(backend, own_set, stations=stations,
+                                         playback_device=a.playback_device,
+                                         aux_device=os.environ.get("BEO_AUX_DEVICE", "").strip(),
+                                         datalink=datalink)
+        streaming.ON_RADIO_TITLE = backend.radio_title
+        center = getattr(backend.inner, "source_center", None)
+        if center is not None:
+            center.on_key.append(backend.bus_key)
 
     def stop(*_):
         try:
@@ -235,6 +301,7 @@ def main(argv=None) -> int:
     # a promise nothing can keep.
     profile = profile_for(machine, mozart)
     profile.proxy_masterlink_type = icon.wire if icon is not None else ""
+    profile.plain_sources = tuple(profile.plain_sources) + own_sources.plain_sources(own_set)
 
     # What the other products are told the product is, and the remote keys
     # its sources are listed with, where the configuration says otherwise.
@@ -261,11 +328,14 @@ def main(argv=None) -> int:
                     nl_type, nl_item, nl_product_type)
     log.info("behind it: %s%s%s", machine.description if machine else "nothing, a plain speaker",
              "" if machine is None or machine.verified else ", not verified on the machine",
-             "" if machine is None or not isinstance(backend, NoMachine) else ", no bus attached")
+             "" if machine is None or not isinstance(getattr(backend, "inner", backend), NoMachine)
+             else ", no bus attached")
     for other in machine.others if machine is not None else ():
         log.info("beside it: %s%s", other.description,
                  ", left to the master it listens to" if other.role == LINK_ROOM
                  else ", its sources shown too, not verified on one")
+    for line in own_sources.summary(own_set):
+        log.info("own source: %s", line)
     for room in alone:
         log.warning("%s with no master on the bus: this product is not a master, so the "
                     "link room has nothing to play from it", room.description)
@@ -333,6 +403,11 @@ def main(argv=None) -> int:
         if machine is not None:
             web.on_machine = facade.request_ml_audio
         facade.serve("/web", web.serve)
+        from .recognition import Covers
+        web.covers = Covers(on_kept=facade.cover_kept)
+        web.stations = stations
+        web.datalink = datalink
+        facade.cover_address = lambda url: web.covers.address(url, facade.own_address)
         log.info("web page at /web/, sound sent as %s %s", a.web_format, a.web_bitrate)
 
     # A Beoremote One is looked for whether or not one is paired yet: it may
@@ -352,8 +427,15 @@ def main(argv=None) -> int:
         if web is not None:
             web.remotes = api
 
+    # What the other products are offered: the machine's sources, or a
+    # networked product's own, with the product's own under their names.
+    mine = {d.key: d for d in own_sources.descriptors(own_set)}
+    offered = tuple(mine.pop(s.key, s) for s in sources_for(machine)) + tuple(mine.values())
+
     def beolink_out(*args, **kw):
-        out = BeolinkOut(*args, sources=sources_for(machine), **kw)
+        out = BeolinkOut(*args, sources=offered, **kw)
+        if isinstance(backend, own_sources.OwnSources):
+            backend.capture = out.capture
         if directory is not None:
             out.is_mozart = directory.is_mozart
         if web is not None:

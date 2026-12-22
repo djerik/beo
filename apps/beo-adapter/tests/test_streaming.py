@@ -77,6 +77,16 @@ def test_a_source_the_owner_named_is_streamed_under_that_name(directory, monkeyp
     assert (o.source().key, o.source().name) == ("AUX_A", "Record player")
 
 
+def test_a_product_asked_to_join_is_told_of_the_source_though_nothing_plays_yet(directory, monkeypatch):
+    """The app expands from a product that is idle: the product it asks to
+    join asks back what plays, before the machine has started."""
+    o = BeolinkOut(OWN, "Synthetic 9000", facade.peers(), tone=True, clock=MonotonicClock(),
+                   sources=(SOURCES["CD"], SOURCES["RADIO"]))
+    monkeypatch.setattr(facade, "_active", dict(facade._active, source=None, state="idle"))
+    assert o._playing_now() is None
+    o._pending["a-listener"] = object()
+    assert o._playing_now().source.key == "CD"
+
 def test_listener_never_heard_is_refused(out):
     assert out.add(SPEAKER["jid"]) is False
     assert out.expanded == []
@@ -338,3 +348,39 @@ def test_a_product_without_the_mozart_join_is_called_instead(mozart, monkeypatch
     assert mozart.expand(SPEAKER["jid"]) == 202
     assert mozart.out.done.wait(3)
     assert [p.jid for p in mozart.out.expanded] == [SPEAKER["jid"]]
+
+
+def test_the_sound_is_taken_from_the_input_of_the_source_that_plays():
+    from beo_adapter.streaming import SourceInputs
+    opened = []
+
+    class Capture:
+        def __init__(self, device, fmt):
+            self.device, self.stopped = device, False
+
+        def start(self):
+            opened.append(self.device)
+            return self
+
+        def stop(self):
+            self.stopped = True
+
+        def read_block(self):
+            return self.device.encode()
+    playing = {"slot": None}
+    inputs = SourceInputs("hw:0,0", facade_fmt(), {"CD": "spdif"}, lambda: playing["slot"],
+                          make=Capture)
+    inputs.start()
+    assert inputs.read_block() == b"spdif"
+    playing["slot"] = "AUX_A"
+    assert inputs.read_block() == b"hw:0,0"
+    playing["slot"] = "CD"
+    assert inputs.read_block() == b"spdif"
+    assert opened == ["spdif", "hw:0,0", "spdif"]
+    inputs.stop()
+    assert inputs.capture is None
+
+
+def facade_fmt():
+    from beo.networklink.fps import FORMAT_44100
+    return FORMAT_44100

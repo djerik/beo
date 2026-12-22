@@ -12,6 +12,9 @@ menu: a machine with one disc has CD there, beside the rest.
 With no machine the product is a plain speaker: it appears in the app, answers
 everything, and has nothing to play.
 
+A music system from before Master Link is on Datalink instead, on the
+interface's own socket, and has the bus to itself.
+
 A bus has room for one audio master, one video master and any number of link
 rooms. The machine behind the product is one of the masters; a television
 beside it adds its sources to the product's, and a link room is known to be
@@ -56,6 +59,8 @@ class Machine:
     names: Tuple[Tuple[str, str], ...] = ()
     # The other products on the bus beside this one.
     others: Tuple["Machine", ...] = ()
+    # The wire it is on: Master Link, or Datalink '86.
+    wire: str = "ml"
 
     @property
     def music_system(self):
@@ -77,6 +82,8 @@ class Machine:
     def beside(self, others: Tuple["Machine", ...]) -> "Machine":
         """This machine with others on the bus beside it. Raises ValueError for
         a bus no product could be on: two masters of a kind."""
+        if others and self.wire != "ml":
+            raise ValueError("%s is on Datalink, which has no room for others" % self.key)
         taken = {self.role: self.key}
         for m in others:
             if m.key == self.key:
@@ -92,11 +99,12 @@ class Machine:
         """Every source the product can be set to show, the main one first,
         master by master: its own, those it has when something is plugged
         in, and then the rest a master of its kind can have."""
-        from beo.masterlink.profiles import AUDIO_SOURCES, VIDEO_SOURCES
+        from beo.masterlink.profiles import AUDIO_SOURCES, NETWORK_SOURCES, VIDEO_SOURCES
         out, keys = [], set()
         for m in self.masters:
             ms = m.music_system
-            kind = VIDEO_SOURCES if m.role == VIDEO else AUDIO_SOURCES
+            kind = (VIDEO_SOURCES if m.role == VIDEO else AUDIO_SOURCES if m.wire != "ml"
+                    else AUDIO_SOURCES + NETWORK_SOURCES)
             for s in tuple(ms.sources) + tuple(ms.extra) + kind:
                 if s.key not in keys:
                     out.append(s)
@@ -136,6 +144,19 @@ class Machine:
             raise ValueError("every source is switched off")
         return replace(self, on=tuple(on), names=tuple(names.items()))
 
+    def with_source_center(self, ours: bool) -> "Machine":
+        """The same machine when the product is the Source Center: N.MUSIC and
+        N.RADIO are then what it puts on the bus itself, and not sources of
+        the machine's to show."""
+        if not ours:
+            return self
+        slots = tuple(k for k in self.slots if k not in ("N_MUSIC", "N_RADIO"))
+        if slots == self.slots:
+            return self
+        log.warning("N.MUSIC and N.RADIO are not shown as sources of the machine while this "
+                    "product is the Source Center; switch it off to take them from another")
+        return replace(self, on=slots or (self.offered[0].key,))
+
     @property
     def sources(self) -> Tuple[SourceDescriptor, ...]:
         """What the product lists to other products: the machine's sources,
@@ -153,8 +174,11 @@ class Machine:
         by_key = {s.key: s for s in self.offered}
         return replace(self.music_system, sources=tuple(by_key[k] for k in self.slots))
 
-    def bridge(self, port: str, **options) -> facade.MlBackend:
+    def bridge(self, port: str, *, datalink=None, **options) -> facade.MlBackend:
         """The bus side, not yet started."""
+        if self.wire == "dl86":
+            from .dl_system import DatalinkSystem
+            return DatalinkSystem(self.bus_profile, datalink)
         from .ml_bridge import MlBridge
         return MlBridge(self.bus_profile, port, **options)
 
@@ -220,13 +244,17 @@ MACHINES: Dict[str, Machine] = {m.key: m for m in [
     Machine("bc2", "BeoCenter 2 on Master Link", False, _disc_player("bc2")),
     Machine("beovision", "BeoVision on Master Link, as the video master", False,
             _disc_player("beovision")),
+    Machine("beosystem", "A music system on Datalink: a BeoSystem or BeoCenter from before "
+            "Master Link", False, _disc_player("beosystem"), wire="dl86"),
 ]}
 
 # What can be on the bus beside the machine behind the product.
 BESIDE: Dict[str, Machine] = {m.key: m for m in [
     MACHINES["beovision"],
-    Machine("beolab3500", "BeoLab 3500 as a link room", False, None),
+    Machine("linkroom", "A link room: a BeoLab 3500, BeoLink Active or Passive", False, None),
 ]}
+# What a product beside the machine was called before.
+BESIDE_ALIASES = {"beolab3500": "linkroom"}
 
 
 def machine_named(key: Optional[str]) -> Optional[Machine]:
@@ -246,6 +274,7 @@ def beside_named(text: Optional[str]) -> Tuple[Machine, ...]:
     out = []
     for word in (text or "").split(","):
         k = word.strip().lower()
+        k = BESIDE_ALIASES.get(k, k)
         if not k:
             continue
         if k not in BESIDE:

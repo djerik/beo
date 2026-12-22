@@ -39,6 +39,82 @@ log = logging.getLogger("beo-adapter.streaming")
 
 PTP_OFFSET_FILE = os.environ.get("BEO_PTP_OFFSET", "/etc/beo/ptp_offset.ns")
 
+# The input each source's sound is taken from, by slot, where it is not the
+# usual one: a sound card, or "radio:" and a station's address, or what gives
+# one of them as it is now. Set from the configuration before the product
+# starts.
+SOURCE_INPUTS: Dict[str, object] = {}
+# Told what a station says plays in it.
+ON_RADIO_TITLE = None
+
+
+def open_input(device: str, fmt: AudioFormat):
+    """An input by its name: a station after "radio:", and else a sound card,
+    with the switches in front of its converter after a bar."""
+    if device.startswith("radio:"):
+        from .radio import RadioInput
+        return RadioInput(device[len("radio:"):], fmt,
+                          on_title=lambda text: ON_RADIO_TITLE and ON_RADIO_TITLE(text))
+    if "|" in device:
+        from .switches import SwitchedInput, Switches
+        switches = Switches(device)
+        return SwitchedInput(AlsaCapture(switches.card_device, fmt), switches)
+    return AlsaCapture(device, fmt)
+
+
+class SourceInputs:
+    """The machine's sound, from the input the source that plays comes in
+    on: the CD off its digital output, say, and the rest off the bus. The
+    listeners read one stream, and the input behind it changes when the
+    source does, so nobody is called again."""
+
+    def __init__(self, usual: str, fmt: AudioFormat, inputs: Dict[str, object],
+                 slot, make=open_input):
+        self.format = fmt
+        self.usual, self.inputs, self.slot, self.make = usual, dict(inputs), slot, make
+        self.device: Optional[str] = None
+        self.capture = None
+        self._running = False
+        self._lock = threading.Lock()
+
+    def device_now(self) -> str:
+        """The input of the source that plays; the discs are the CD."""
+        device = self.inputs.get(self.slot() or "CD", self.usual)
+        return device() if callable(device) else device
+
+    def _open(self, device: str) -> None:
+        self.device = device
+        self.capture = self.make(device, self.format).start()
+
+    def start(self) -> "SourceInputs":
+        with self._lock:
+            if not self._running:
+                self._running = True
+                self._open(self.device_now())
+        return self
+
+    def stop(self) -> None:
+        with self._lock:
+            self._running = False
+            capture, self.capture, self.device = self.capture, None, None
+        if capture is not None:
+            capture.stop()
+
+    def read_block(self) -> Optional[bytes]:
+        want = self.device_now()
+        if want != self.device:
+            with self._lock:
+                if self._running and want != self.device:
+                    log.info("the sound is taken from %s now, for %s", want, self.slot() or "CD")
+                    if self.capture is not None:
+                        self.capture.stop()
+                    self._open(want)
+        capture = self.capture
+        if capture is None:
+            time.sleep(0.05)
+            return None
+        return capture.read_block()
+
 
 def read_ptp_offset(path: str = PTP_OFFSET_FILE) -> Optional[int]:
     try:
@@ -113,7 +189,13 @@ class BeolinkOut:
                                              item_no=int(facade.nl_item_number()))
         self.fmt = AudioFormat(RATE_HZ)         # the ADC delivers the link's one rate directly
         self.tone = tone
-        self.capture = None if tone else Fanout(AlsaCapture(device, self.fmt))
+        if tone:
+            self.capture = None
+        elif SOURCE_INPUTS:
+            self.capture = Fanout(SourceInputs(device, self.fmt, SOURCE_INPUTS,
+                                               lambda: facade._active.get("source")))
+        else:
+            self.capture = Fanout(open_input(device, self.fmt))
         self.role = SourceRole(self.ident, Catalog(self.sources), clock or make_clock(),
                                volume_provider=facade.beolink_volume,
                                on_listener_joined=self._joined,
@@ -320,9 +402,11 @@ class BeolinkOut:
 
     def _playing_now(self) -> Optional[Experience]:
         """What the machine plays while nobody listens, for a product that
-        asks what there is to join; None when it plays nothing."""
+        asks what there is to join; None when it plays nothing. A product we
+        have asked to join us is told of the source an expand plays, though
+        the machine has not started yet: to expand is to play."""
         from beo.mozart import facade
-        if not facade.source_is_active() or facade._active["state"] != "started":
+        if not self._pending and (not facade.source_is_active() or facade._active["state"] != "started"):
             return None
         return Experience(self.source(), self.ident.full_jid(), now_playing=self._now_playing())
 
@@ -416,7 +500,12 @@ class BeolinkOut:
         cd, track = facade._active.get("cd"), facade._active.get("track")
         plain = facade.plain_source(facade._active.get("source"))
         if plain is not None:
-            return NowPlaying(name=self.name, live_description=plain.name)
+            told = facade.plain_playing(plain.slot)
+            art = facade.cover_address(told["art"]) if told.get("art") else ""
+            return NowPlaying(name=told.get("name") or self.name,
+                              live_description=told.get("live") or plain.name,
+                              image_url=art, image_size="large" if art else "",
+                              image_mediatype="image/jpeg" if art else "")
         if facade.DISC_LABEL == "station":
             station, live = facade.disc_station(cd, track)
             return NowPlaying(name=station, live_description=live)

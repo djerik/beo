@@ -13,6 +13,9 @@ channel, the length and the payload. A payload is at most 128 bytes.
 Channels:
     00  MasterLink. To the controller: a telegram without its checksum and
         end byte, which the controller adds. From it: the whole telegram.
+    11  Datalink '86: the number of bits, then the bits, first bit at the
+        top of the first byte.
+    12  Datalink '80: one byte; the controller sends it twice.
     20  the board's pins, one state byte: bit 0 power out on the bus, bit 1
         power seen on the bus, bit 2 bus master, bit 3 the DAC playing.
     FE  a line of text from the controller's own log.
@@ -34,6 +37,8 @@ log = logging.getLogger("beo.masterlink.mdt2")
 
 SYNC = b"\x55\xaa"
 CHAN_ML = 0x00
+CHAN_DL86 = 0x11
+CHAN_DL80 = 0x12
 CHAN_GPIO = 0x20
 CHAN_LOG = 0xFE
 CHAN_PING = 0xFF
@@ -134,6 +139,8 @@ class Mdt2Transport(MlTransport):
         self._reader: Optional[threading.Thread] = None
         self._wlock = threading.Lock()
         self._sent: List[tuple] = []      # (raw, t): the controller drops echoes, this is in case one slips through
+        # Told of what comes in on Datalink: ("dl80", byte) or ("dl86", bits).
+        self.on_datalink = None
 
     def start(self, on_telegram: Subscriber) -> None:
         import serial
@@ -173,6 +180,16 @@ class Mdt2Transport(MlTransport):
                 self._on(tg)
             except Exception:
                 log.exception("subscriber failed on %s", tg)
+        elif chan in (CHAN_DL80, CHAN_DL86) and payload and self.on_datalink is not None:
+            try:
+                if chan == CHAN_DL80:
+                    for b in payload:
+                        self.on_datalink("dl80", b)
+                elif len(payload) > 1:
+                    bits = "".join(format(b, "08b") for b in payload[1:])[: payload[0]]
+                    self.on_datalink("dl86", bits)
+            except Exception:
+                log.exception("Datalink subscriber failed on %s", payload.hex())
         elif chan == CHAN_PING:
             log.info("controller: %s", describe_pong(payload))
         elif chan == CHAN_LOG:
@@ -195,6 +212,16 @@ class Mdt2Transport(MlTransport):
             self._write(data)
             self._sent.append((telegram.raw, time.monotonic()))
         log.debug(">> %s", telegram)
+
+    def send_dl80(self, code: int) -> None:
+        with self._wlock:
+            self._write(frame(CHAN_DL80, bytes([code])))
+
+    def send_dl86(self, bits: str) -> None:
+        packed = (bits + "0" * (-len(bits) % 8))
+        body = bytes([len(bits)]) + bytes(int(packed[i:i + 8], 2) for i in range(0, len(packed), 8))
+        with self._wlock:
+            self._write(frame(CHAN_DL86, body))
 
     def _write(self, data: bytes) -> None:
         self._ser.write(data)

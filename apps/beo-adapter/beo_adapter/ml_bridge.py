@@ -253,13 +253,14 @@ class MlBridge(facade.MlBackend):
                 self._volume_at = at + (self.volume_step if up else -self.volume_step)
 
     # ---- a network source into the machine ---------------------------------
-    def network_source_started(self, title: str, secondary: str = "") -> bool:
+    def network_source_started(self, title: str, secondary: str = "",
+                               offered: str = N_MUSIC) -> bool:
         """Make the machine play what is about to arrive on the audio pairs.
 
-        It is offered as N.MUSIC, with the title for the machine's display, or
-        as the network source the machine has asked for itself. True once the
-        machine has asked for the source, which is when it listens to the
-        pairs; until then nothing may be put on them.
+        It is offered as N.MUSIC, or N.RADIO when said, with the title for the
+        machine's display, or as the network source the machine has asked for
+        itself. True once the machine has asked for the source, which is when
+        it listens to the pairs; until then nothing may be put on them.
         """
         if self.source_center is None:
             log.warning("no source-center role, so the machine cannot be given a network source")
@@ -273,7 +274,8 @@ class MlBridge(facade.MlBackend):
             log.warning("%s for %r: the machine asked for it", asked, title)
             self._own_discs_stopped()
             return True
-        self.source_center.metadata[N_MUSIC] = Metadata(text=title, secondary=secondary)
+        self.source_center.metadata[offered] = Metadata(text=title, secondary=secondary)
+        code = SRC_N_RADIO if offered == N_RADIO else SRC_N_MUSIC
         # Asked before it is woken: a machine that distributes nothing is off,
         # and one that comes on from off stands at the volume it starts at.
         try:
@@ -283,12 +285,12 @@ class MlBridge(facade.MlBackend):
         for attempt in (1, 2, 3):
             self._waking = True
             try:
-                woken = self.source_center.wake(N_MUSIC)
+                woken = self.source_center.wake(offered)
             finally:
                 self._waking = False
             if woken:
-                self.network_source = N_MUSIC
-                log.warning("N.MUSIC for %r: the machine asked for it", title)
+                self.network_source = offered
+                log.warning("%s for %r: the machine asked for it", offered, title)
                 if was_off:
                     facade.machine_switched_on()
                 self._own_discs_stopped()
@@ -300,17 +302,26 @@ class MlBridge(facade.MlBackend):
                 on = self.player.distributed_source(timeout=1.5)
             except Exception:      # noqa: BLE001
                 on = None
-            if on == SRC_N_MUSIC:
-                log.warning("N.MUSIC for %r: the machine is on it already", title)
-                self.source_center.active = self.network_source = N_MUSIC
-                self.source_center.announce(N_MUSIC)
+            if on == code:
+                log.warning("%s for %r: the machine is on it already", offered, title)
+                self.source_center.active = self.network_source = offered
+                self.source_center.announce(offered)
                 self._own_discs_stopped()
                 return True
-            log.warning("N.MUSIC for %r: no answer from the machine (attempt %d, it distributes %s)",
-                        title, attempt, "?" if on is None else "%02x" % on)
+            log.warning("%s for %r: no answer from the machine (attempt %d, it distributes %s)",
+                        offered, title, attempt, "?" if on is None else "%02x" % on)
             if self._stop.wait(2.0):
                 break
         return False
+
+    def bus_source_on(self, label: str) -> None:
+        """Bring the audio master to one of its sources by what the remote
+        calls it, A.AUX say, whether the product shows it or not."""
+        from beo.masterlink.profiles import AUDIO_SOURCES
+        source = next((s for s in AUDIO_SOURCES if s.name == label), None)
+        if source is None:
+            raise ValueError("no source of an audio master is called %s" % label)
+        self._key(source.select, src=source.code)
 
     @staticmethod
     def _own_discs_stopped() -> None:
@@ -422,6 +433,10 @@ class MlBridge(facade.MlBackend):
             return
         source = self.profile.source_coded(new.source)
         if source is None:
+            # A source the product plays into the machine through its aux
+            # socket: the machine went to it, from the app or its own remote.
+            if new.source != old.source and facade.own_bus_source(new.source):
+                return
             self._bus_taken(old, new)
             return
         # A source the app is shown as a menu item, CD among them when the app

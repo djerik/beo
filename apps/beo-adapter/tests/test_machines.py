@@ -202,7 +202,7 @@ def test_not_every_source_can_be_switched_off():
 
 def test_a_source_switched_on_and_named_reaches_the_app_the_bus_and_the_other_products():
     machine = MACHINES["bs9000"].configured("+A.AUX, A.AUX=Record player, CD=Beosound 9000")
-    assert [s.key for s in machine.offered] == ["CD", "RADIO", "AUX_A", "A_MEM"]
+    assert [s.key for s in machine.offered] == ["CD", "RADIO", "AUX_A", "A_MEM", "N_RADIO", "N_MUSIC"]
     assert machine.slots == ("CD", "RADIO", "AUX_A")
     assert [(s.key, s.name) for s in sources_for(machine)] == [
         ("CD", "Beosound 9000"), ("RADIO", "RADIO"), ("AUX_A", "Record player")]
@@ -236,11 +236,25 @@ def test_a_television_alone_is_the_machine_and_is_shown_as_a_menu():
 
 
 def test_a_link_room_is_known_but_adds_nothing_and_alone_has_no_master():
-    machine, alone = on_the_bus("bs9000", "beolab3500")
+    machine, alone = on_the_bus("bs9000", "linkroom")
     assert [m.role for m in machine.others] == [LINK_ROOM]
     assert machine.slots == ("CD", "RADIO")
-    nothing, alone = on_the_bus("none", "beolab3500")
-    assert nothing is None and [m.key for m in alone] == ["beolab3500"]
+    nothing, alone = on_the_bus("none", "linkroom")
+    assert nothing is None and [m.key for m in alone] == ["linkroom"]
+    # the name it had before is still read
+    assert [m.key for m in on_the_bus("none", "beolab3500")[1]] == ["linkroom"]
+
+
+def test_another_source_center_s_sources_are_the_machine_s_when_the_product_is_not_one():
+    machine = MACHINES["bs9000"].configured("+N.RADIO,N.MUSIC=BeoSound 5,+N.MUSIC")
+    assert machine.slots == ("CD", "RADIO", "N_RADIO", "N_MUSIC")
+    assert machine.with_source_center(False) is machine
+    assert machine.bus_profile.source_coded(0xA1).key == "N_RADIO"
+    assert [(s.key, s.name) for s in sources_for(machine)][-1] == ("N_MUSIC", "BeoSound 5")
+    assert [p.slot for p in profile_for(machine).plain_sources] == ["RADIO", "N_RADIO", "N_MUSIC"]
+    ours = machine.with_source_center(True)
+    assert ours.slots == ("CD", "RADIO")
+    assert ours.bus_profile.source_coded(0xA1) is None
 
 
 def test_a_bus_has_one_master_of_a_kind():

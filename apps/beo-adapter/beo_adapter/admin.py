@@ -110,6 +110,40 @@ def write_env(changes: Dict[str, str], path: Optional[str] = None) -> None:
 
 
 # ---------------------------------------------------------------- the settings
+def capture_cards(cards: str = "/proc/asound/cards", pcm: str = "/proc/asound/pcm") -> List[str]:
+    """The inputs the product could take a source's sound from, as ALSA names them."""
+    try:
+        with open(cards, encoding="utf-8") as f:
+            ids = {int(m.group(1)): m.group(2)
+                   for m in re.finditer(r"^\s*(\d+)\s+\[(\S+)\s*\]", f.read(), re.M)}
+        with open(pcm, encoding="utf-8") as f:
+            found = re.findall(r"^(\d+)-(\d+):.*:\s*capture\s+\d+", f.read(), re.M)
+    except OSError:
+        return []
+    return ["plughw:CARD=%s,DEV=%d" % (ids[int(c)], int(d)) for c, d in found if int(c) in ids]
+
+
+def parse_inputs(text: str) -> Dict[str, str]:
+    """BEO_SOURCE_INPUTS: the input a source's sound is taken from where it is
+    not the usual one, source by source: CD=plughw:CARD=x,DEV=0;A.AUX=...
+    A source is named by what the remote calls it."""
+    out: Dict[str, str] = {}
+    for part in (text or "").split(";"):
+        if "=" not in part:
+            continue
+        label, device = (x.strip() for x in part.split("=", 1))
+        if label and device:
+            out[label.upper()] = device
+    return out
+
+
+def _inputs_setting(env: Dict[str, str], cards: List[str]) -> dict:
+    value = parse_inputs(env.get("BEO_SOURCE_INPUTS", ""))
+    choices = list(cards) + [d for d in value.values() if d not in cards]
+    return {"key": "BEO_SOURCE_INPUTS", "kind": "inputs", "value": value, "choices": choices,
+            "usual": env.get("BEO_CAPTURE_DEVICE", "") or "hw:0,0"}
+
+
 def sound_cards(path: str = "/proc/asound/cards") -> List[str]:
     """The cards the product could play its own output on, as ALSA names them."""
     try:
@@ -136,7 +170,10 @@ NETWORKLINK_IDENTITIES: Dict[str, tuple] = {
 # converter, and where an unnamed disc's number goes in what other products are
 # told plays.
 ZONE_SOURCES = ("one", "slots")
-DISC_LABELS = ("artist", "album", "none", "station")
+DISC_LABELS = ("artist", "album", "both", "none", "station")
+# What is on the interface's Datalink socket: nothing, a record player on
+# DL'80, or a music system on DL'86.
+DATALINKS = ("off", "beogram", "system")
 
 
 def networklink_identity(env: Dict[str, str]) -> tuple:
@@ -197,7 +234,8 @@ def source_rows(machine, text: str = "") -> List[dict]:
         shown = machine
     return [{"key": s.key, "label": s.name, "on": s.key in shown.slots,
              "name": shown.name_of(s.key) or "", "default": s.key in machine.default_slots,
-             "has": s.key in own, "measured": s.measured}
+             "has": s.key in own, "measured": s.measured,
+             "center": s.key in ("N_MUSIC", "N_RADIO")}
             for s in machine.offered]
 
 
@@ -289,10 +327,12 @@ def icon_setting(env: Dict[str, str]) -> dict:
 
 
 def settings(env: Optional[Dict[str, str]] = None, *, cards: Optional[List[str]] = None,
-             types: Optional[Dict[str, str]] = None) -> List[dict]:
+             types: Optional[Dict[str, str]] = None,
+             inputs: Optional[List[str]] = None) -> List[dict]:
     """What the page shows: each setting, its value and its kind."""
     env = read_env() if env is None else env
     cards = sound_cards() if cards is None else cards
+    inputs = capture_cards() if inputs is None else inputs
     types = product_types() if types is None else types
     speaker = env.get("BEO_SPEAKER_DEVICE", "")
     product = env.get("BEO_PRODUCT", "") or "beolab-8"
@@ -305,6 +345,10 @@ def settings(env: Optional[Dict[str, str]] = None, *, cards: Optional[List[str]]
         beside_setting(env),
         icon_setting(env),
         _sources_setting(env),
+        {"key": "BEO_SOURCE_CENTER", "kind": "bool",
+         "value": source_center_on(env.get("BEO_SOURCE_CENTER", ""))},
+        _inputs_setting(env, inputs),
+        _one_of(env, "BEO_DATALINK", DATALINKS),
         {"key": "BEO_BEOLINK", "kind": "bool", "value": said_on(env.get("BEO_BEOLINK"))},
         {"key": "BEO_LISTEN", "kind": "bool", "value": listen_on(env.get("BEO_LISTEN", ""))},
         {"key": "BEO_ENROL", "kind": "bool",
@@ -318,6 +362,12 @@ def settings(env: Optional[Dict[str, str]] = None, *, cards: Optional[List[str]]
         {"key": "BEO_LOG_LEVEL", "kind": "choice",
          "value": (env.get("BEO_LOG_LEVEL") or "INFO").upper(), "choices": list(LOG_LEVELS)},
     ]
+
+
+def source_center_on(value: str) -> bool:
+    """BEO_SOURCE_CENTER: on unless it says off."""
+    v = str(value or "").strip().lower()
+    return not v or said_on(v)
 
 
 def listen_on(value: str) -> bool:
@@ -362,6 +412,20 @@ def changes_for(wanted: Dict[str, object], env: Optional[Dict[str, str]] = None)
                 raise ValueError("%s is a list of sources" % key)
             text = sources_text(value, source_rows(_machine(machine, beside)))
             if text != s["text"]:
+                out[key] = text
+        elif s["kind"] == "inputs":
+            if not isinstance(value, dict):
+                raise ValueError("%s is a source and an input for each" % key)
+            parts = []
+            for label, device in value.items():
+                device = str(device or "").strip()
+                if not device:
+                    continue
+                if device not in s["choices"] or any(c in str(label) for c in ";=\n\r\"\\$`"):
+                    raise ValueError("%s: %s cannot be taken from %r" % (key, label, device))
+                parts.append("%s=%s" % (str(label).strip(), device))
+            text = ";".join(parts)
+            if parse_inputs(text) != s["value"]:
                 out[key] = text
         elif s["kind"] == "several":
             if not isinstance(value, list) or any(v not in s["choices"] for v in value):

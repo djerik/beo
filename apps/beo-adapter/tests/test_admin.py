@@ -216,13 +216,15 @@ def test_the_machine_chooses_the_sources_and_the_owner_can_change_them(tmp_path,
     shown = {s["key"]: s for s in admin.settings(env)}
     assert shown["BEO_MACHINE"]["value"] == "bs9000"
     rows = shown["BEO_SOURCES"]["value"]
-    assert [r["label"] for r in rows] == ["CD", "RADIO", "A.AUX", "A.MEM"]
+    assert [r["label"] for r in rows] == ["CD", "RADIO", "A.AUX", "A.MEM", "N.RADIO", "N.MUSIC"]
     assert _rows(shown["BEO_SOURCES"]) == {"CD": (True, ""), "RADIO": (True, ""),
-                                           "AUX_A": (False, ""), "A_MEM": (False, "")}
+                                           "AUX_A": (False, ""), "A_MEM": (False, ""),
+                                           "N_RADIO": (False, ""), "N_MUSIC": (False, "")}
     assert shown["BEO_SOURCES"]["discs"] is True
     assert shown["BEO_SOURCES"]["disc_machines"] == ["bs9000"]
-    assert [r["has"] for r in rows] == [True, True, True, False]
-    assert [r["measured"] for r in rows] == [True, True, False, False]
+    assert [r["has"] for r in rows] == [True, True, True, False, False, False]
+    assert [r["measured"] for r in rows] == [True, True, False, False, True, True]
+    assert [r["center"] for r in rows] == [False] * 4 + [True, True]
     assert set(shown["BEO_SOURCES"]["defaults"]) >= {"bs9000+", "bs3000+", "bs9000+beovision"}
 
     sent = [dict(r) for r in rows]
@@ -272,18 +274,52 @@ def test_a_television_beside_the_machine_adds_its_sources_switched_off_but_its_o
     monkeypatch.setattr(admin, "product_types", lambda: {"beolab-8": "Beolab 8"})
     shown = {s["key"]: s for s in admin.settings(env)}
     assert shown["BEO_BESIDE"]["value"] == []
-    assert shown["BEO_BESIDE"]["choices"] == ["beovision", "beolab3500"]
+    assert shown["BEO_BESIDE"]["choices"] == ["beovision", "linkroom"]
     rows = shown["BEO_SOURCES"]["defaults"]["bs9000+beovision"]
     assert [(r["label"], r["on"]) for r in rows] == [
-        ("CD", True), ("RADIO", True), ("A.AUX", False), ("A.MEM", False), ("TV", True),
+        ("CD", True), ("RADIO", True), ("A.AUX", False), ("A.MEM", False), ("N.RADIO", False),
+        ("N.MUSIC", False), ("TV", True),
         ("DTV", False), ("DVD", False), ("V.MEM", False), ("V.AUX", False), ("PC", False)]
-    assert admin.changes_for({"BEO_BESIDE": ["beolab3500", "beovision"], "BEO_SOURCES": rows},
-                             env) == {"BEO_BESIDE": "beovision,beolab3500"}
+    assert admin.changes_for({"BEO_BESIDE": ["linkroom", "beovision"], "BEO_SOURCES": rows},
+                             env) == {"BEO_BESIDE": "beovision,linkroom"}
     # a link room adds nothing to choose
-    assert ([r["label"] for r in shown["BEO_SOURCES"]["defaults"]["bs9000+beolab3500"]]
-            == ["CD", "RADIO", "A.AUX", "A.MEM"])
+    assert ([r["label"] for r in shown["BEO_SOURCES"]["defaults"]["bs9000+linkroom"]]
+            == ["CD", "RADIO", "A.AUX", "A.MEM", "N.RADIO", "N.MUSIC"])
     # one video master to a bus
     with pytest.raises(ValueError):
         admin.changes_for({"BEO_MACHINE": "beovision", "BEO_BESIDE": ["beovision"]}, env)
     with pytest.raises(ValueError):
         admin.changes_for({"BEO_BESIDE": ["bs3000"]}, env)
+
+
+def test_each_source_can_take_its_sound_from_another_input(tmp_path, monkeypatch):
+    cards = tmp_path / "cards"
+    cards.write_text(" 0 [Headphones     ]: bcm2835 - bcm2835 Headphones\n"
+                     " 1 [sndrpihifiberry]: HifiberryDacpAdcPro - snd_rpi_hifiberry\n"
+                     " 2 [Digital        ]: USB-Audio - S/PDIF box\n")
+    pcm = tmp_path / "pcm"
+    pcm.write_text("00-00: bcm2835 Headphones : bcm2835 Headphones : playback 8\n"
+                   "01-00: HiFiBerry DAC+ADC Pro HiFi : HiFiBerry : playback 1 : capture 1\n"
+                   "02-00: USB Audio : USB Audio : capture 1\n")
+    found = admin.capture_cards(str(cards), str(pcm))
+    assert found == ["plughw:CARD=sndrpihifiberry,DEV=0", "plughw:CARD=Digital,DEV=0"]
+    env = {"BEO_MACHINE": "bs9000", "BEO_SOURCE_INPUTS": "CD=plughw:CARD=Digital,DEV=0"}
+    shown = {s["key"]: s for s in admin.settings(env, cards=[], types={}, inputs=found)}
+    assert shown["BEO_SOURCE_INPUTS"]["value"] == {"CD": "plughw:CARD=Digital,DEV=0"}
+    assert shown["BEO_SOURCE_CENTER"]["value"] is True
+    monkeypatch.setattr(admin, "capture_cards", lambda: found)
+    monkeypatch.setattr(admin, "sound_cards", lambda: [])
+    monkeypatch.setattr(admin, "product_types", lambda: {"beolab-8": "Beolab 8"})
+    assert admin.changes_for({"BEO_SOURCE_INPUTS": {"CD": "plughw:CARD=Digital,DEV=0",
+                                                    "A.AUX": "plughw:CARD=sndrpihifiberry,DEV=0",
+                                                    "RADIO": ""},
+                              "BEO_SOURCE_CENTER": False}, env) == {
+        "BEO_SOURCE_INPUTS": "CD=plughw:CARD=Digital,DEV=0;A.AUX=plughw:CARD=sndrpihifiberry,DEV=0",
+        "BEO_SOURCE_CENTER": "off"}
+    assert admin.changes_for({"BEO_SOURCE_INPUTS": {"CD": "plughw:CARD=Digital,DEV=0"}}, env) == {}
+    with pytest.raises(ValueError):
+        admin.changes_for({"BEO_SOURCE_INPUTS": {"CD": "hw:9,9"}}, env)
+    assert admin.parse_inputs("CD=plughw:CARD=Digital,DEV=0; a.aux = hw:1,0 ;junk") == {
+        "CD": "plughw:CARD=Digital,DEV=0", "A.AUX": "hw:1,0"}
+    assert admin.source_center_on("") and admin.source_center_on("on")
+    assert not admin.source_center_on("off")
