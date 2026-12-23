@@ -190,6 +190,11 @@ class OwnSources:
     def __getattr__(self, name):
         return getattr(self.inner, name)
 
+    @property
+    def answers(self):
+        """An own source answers for itself; otherwise the machine does."""
+        return self.active is not None or getattr(self.inner, "answers", True)
+
     # Set by whoever listens to other products; the machine's own key goes to
     # an own source on it first.
     @property

@@ -15,18 +15,15 @@ Only run this on your own LAN against your own app.
 Requires: zeroconf
 """
 import argparse
-import datetime
 import json
 import logging
 import os
-import queue
 import re
 import socket
 import threading
 import time
-import urllib.parse
 import uuid
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 
 from zeroconf import Zeroconf, ServiceInfo
 
@@ -231,6 +228,51 @@ def peer_by_jid(jid):
             return p
     return {}
 
+
+def _following():
+    """The jid of the product this one listens to, or None."""
+    return getattr(_beolink_in, "listening_to", None)
+
+
+def _following_state():
+    """started, paused or stopped, as the followed product's progress says."""
+    said = getattr(_beolink_in, "source_state", "")
+    return {"pause": "paused", "stop": "stopped"}.get(said, "started")
+
+
+def shown_state():
+    """The playback state the app is shown: the followed product's while
+    this one listens, the machine's otherwise."""
+    return _following_state() if _following() else _active.get("state", "idle")
+
+
+def following_changed():
+    """This product has begun or ended listening to another, or what that
+    one plays has changed: the app hears the source, state and track again.
+    The app takes a Mozart product to be a follower only while its source
+    is of the type beolink, and drops the leader on any other source."""
+    shown = current_source()
+    notifier.send("WebSocketEventSourceChange", shown)
+    notifier.send("WebSocketEventPlaybackSource", shown)
+    announce_track()
+
+
+def audio_leader():
+    """The product the group's sound comes from: the one this product
+    listens to, or this product as soon as anyone listens to it; NO_CONTENT
+    with neither. The app finds a listener's group by asking the listener
+    for its leader, so a listener that answers nothing is in no group, however
+    well the sound arrives."""
+    heard = _following()
+    if heard:
+        peer = peer_by_jid(heard)
+        return {"jid": heard, "friendlyName": peer.get("friendlyName", ""),
+                "audioTransport": peer.get("audioTransport") or OUR_TRANSPORT}
+    if _beolink_listeners:
+        return {"jid": nl_jid(), "friendlyName": FRIENDLY,
+                "audioTransport": OUR_TRANSPORT}
+    return NO_CONTENT
+
 # ---- the way out to the real BeoSound 9000 -------------------------------
 # What the app asks for goes out on Master Link as a virtual Beo4 key press,
 # through the MasterLink backend. The telegram forms live in beo.masterlink.
@@ -240,6 +282,10 @@ _ml = None                      # an MlBackend, or None without a machine
 class MlBackend:
     """What the facade needs from the MasterLink side. An application
     implements it on top of beo.masterlink and passes it to run()."""
+
+    # Whether a machine answers a key with what it then plays. Without one
+    # the facade steps the track itself.
+    answers = True
 
     def press(self, key):
         """key: "play" "stop" "skip" "prev" "cd" "standby" "goto" or a digit."""
@@ -428,7 +474,8 @@ def ml_select_source(slot):
     switch off. Silent no-op without a machine."""
     if _ml is None:
         return False
-    if _active["source"] == slot and _active["state"] == "started":
+    # The discs are kept as no source at all, and are the CD slot.
+    if (_active["source"] or "CD") == slot and _active["state"] == "started":
         log.info("     -> ML: already playing %s", slot)
         return False
     try:
@@ -723,7 +770,7 @@ def websocket_snapshot():
         ("WebSocketEventVolume", volume_state()),
         ("WebSocketEventSourceChange", source),
         ("WebSocketEventPlaybackSource", source),
-        ("WebSocketEventPlaybackState", {"value": _active["state"]}),
+        ("WebSocketEventPlaybackState", {"value": shown_state()}),
         ("WebSocketEventPlaybackMetadata", now_metadata()),
         ("WebSocketEventPlaybackProgress", {"id": str(_active["track"]),
                                             "progress": _active["progress"],
@@ -741,7 +788,7 @@ notifier.on_connect = websocket_snapshot
 
 def announce_track():
     """Tell the app what is playing now: state, metadata and progress."""
-    notifier.send("WebSocketEventPlaybackState", {"value": _active["state"]})
+    notifier.send("WebSocketEventPlaybackState", {"value": shown_state()})
     notifier.send("WebSocketEventPlaybackMetadata", now_metadata())
     notifier.send("WebSocketEventPlaybackProgress",
                   {"id": str(_active["track"]), "progress": _active["progress"],
@@ -958,7 +1005,7 @@ def playback_command(command):
         return 200
 
     if command in ("skip", "prev"):
-        if _ml is not None:
+        if _ml is not None and _ml.answers:
             # Do not guess the new track: the 9000 never says how many a
             # disc has. Send the key and let the status telegram answer
             # (docs/app-protocol.md §6).
@@ -1163,6 +1210,17 @@ def now_metadata():
     One of the product's own, a station, says what it is told.
     """
     meta = cd_metadata(_active["cd"], _active["track"])
+    if _following():
+        told = getattr(_beolink_in, "playing", None) or {}
+        art = told.get("image", "")
+        meta.update(albumName=told.get("station", ""), artistName=told.get("artist", ""),
+                    title=_without_digits(told.get("title", "") or told.get("station", "")),
+                    track=0, trackCount=0, id=0,
+                    art=[{"key": "512x512", "size": "large", "type": "image",
+                          "hasLocalImage": False, "url": art}] if art else [],
+                    remoteLeader=audio_leader(), source="beolink",
+                    sourceInternalId="", uri="")
+        return meta
     plain = plain_source(_active["source"])
     if plain is None and CD_COUNT:
         return meta
@@ -1374,73 +1432,9 @@ NO_CONTENT = object()
 # names them.
 ZONE_SOURCES = "one"
 
-# What a converter lists the source in a slot as, and the remote key it lists
-# with it.
-_SLOT_TYPES = {"CD": ("CD", 146), "RADIO": ("RADIO", 129),
-               "AUX_A": ("A.AUX", 131), "A_MEM": ("A.MEM", 145),
-               "TV": ("TV", 128), "DTV": ("SAT", 138), "DVD": ("DVD", 134),
-               "V_MEM": ("V.MEM", 133), "V_AUX": ("V.AUX", 130), "PC": ("PC", 139),
-               "N_RADIO": ("N.RADIO", 147), "N_MUSIC": ("N.MUSIC", 148)}
 
 # The names the owner gave the machine's sources, by slot.
 SOURCE_NAMES = {}
-
-
-def beozone_sources():
-    """Our sources, in the form /BeoZone/Zone/Sources uses.
-
-    One entry per source type, not per disc; the shape is a product's own
-    (docs/app-protocol.md §10). A name the owner gave a source comes first.
-    The discs are there only on a product that shows them; a product that
-    shows its sources as a menu lists those.
-    """
-    jid = nl_jid()
-    plain = [(s.slot, SOURCE_NAMES.get(s.slot, _SLOT_TYPES.get(s.slot, (s.slot,))[0]))
-             for s in PROFILE.plain_sources]
-    if not CD_COUNT:
-        named = plain
-    elif ZONE_SOURCES == "slots":
-        named = [("CD", SOURCE_NAMES.get("CD", "CD"))] + plain
-    else:
-        named = [("CD", SOURCE_NAMES.get("CD", "Beosound 9000"))]
-    return [_beozone_source(jid, slot, name) for slot, name in named]
-
-
-def _beozone_source(jid, slot, name):
-    sid = f"{slot}:{jid}"
-    kind, command = _SLOT_TYPES.get(slot, (slot, None))
-    return {
-        "id": sid,
-        "friendlyName": name,
-        "sourceType": {"type": kind},
-        "category": "MUSIC",
-        "inUse": True,
-        "profile": "",
-        "borrowed": False,
-        "linkable": True,
-        "recommendedIrMapping": [] if command is None else [
-            {"format": 0, "unit": 0, "command": command},
-            {"format": 11, "unit": 0, "command": command}],
-        "contentProtection": {"schemeList": ["NONE"]},
-        "embeddedBinary": {"schemeList": []},
-        "product": {"jid": jid, "friendlyName": FRIENDLY},
-        "jid": jid,
-        "_capabilities": {"editable": ["friendlyName"]},
-        "_links": {"self": {"href": "./" + urllib.parse.quote(sid, safe="")}},
-    }
-
-
-def activate_zone_source(source_id):
-    """A source chosen by its BeoZone id; False when it is none of ours."""
-    chosen = next((s for s in beozone_sources() if s["id"] == source_id), None)
-    if chosen is None:
-        log.warning("     -> unknown source id %r", source_id)
-        return False
-    slot = chosen["id"].split(":", 1)[0]
-    if slot == "CD":
-        resume_discs()
-        return True
-    return activate_source(plain_source(slot).item_id)
 
 
 # Where an unnamed disc's number goes in what other products are told plays.
@@ -1468,174 +1462,6 @@ def disc_station(cd, track):
     name = heard.get("title") or (f"Track {track}" if track else "")
     artist = heard.get("artist")
     return (f"CD {cd}" if cd else ""), (f"{artist} - {name}" if artist else name)
-
-
-# ---- the notification stream other products and remotes follow ------------
-# A remote's join screen, another product's Link screen and a home controller
-# learn what a product plays from this stream: the source and who listens to
-# it, what plays, whether it plays, and the volume, each as it changes. The
-# forms are the ones a product of B&O's own sends (docs/app-protocol.md §10).
-NOTIFY_KEEPALIVE_S = 10
-
-# What the stream says when it says it plays: the app's words are not these.
-NOTIFY_STATES = {"started": "play", "paused": "pause", "stopped": "stop", "idle": "stop"}
-
-
-def _notify_now():
-    return datetime.datetime.now().isoformat(timespec="microseconds")
-
-
-def _notify_source():
-    """(source, state, kind of now-playing) for what the product plays, or
-    None when it plays nothing of its own."""
-    if _active["state"] not in ("started", "paused"):
-        return None
-    jid = nl_jid()
-    plain = plain_source(_active["source"])
-    if plain is None:
-        source = {"id": f"CD:{jid}", "friendlyName": "CD", "sourceType": {"type": "CD"},
-                  "category": "MUSIC"}
-        playing = "NOW_PLAYING_NET_RADIO" if DISC_LABEL == "station" else "NOW_PLAYING_STORED_MUSIC"
-    else:
-        source = {"id": f"{plain.slot}:{jid}", "friendlyName": plain.slot,
-                  "sourceType": {"type": plain.slot}, "category": plain.slot}
-        playing = "NOW_PLAYING_NET_RADIO"
-    source.update(inUse=True, profile="", linkable=True,
-                  product={"jid": jid, "friendlyName": FRIENDLY})
-    return source, NOTIFY_STATES[_active["state"]], playing
-
-
-class BeoNotify:
-    """Everybody reading the notification stream, and what each was last
-    told, so that only what changed is sent."""
-
-    def __init__(self):
-        self._lock = threading.Lock()
-        self._readers = []
-        self._told = {}
-        self._since = {}
-
-    def open(self):
-        """A new reader, and everything it has to know to begin with."""
-        q = queue.Queue(maxsize=256)
-        with self._lock:
-            self._readers.append(q)
-            now = self.state()
-            self._told = dict(now)
-        first = [now["source"], now["playing"], now["progress"], now["volume"],
-                 ("SOFTWARE_UPDATE_STATE", "device", {"state": "idle"})]
-        return q, first
-
-    def close(self, q):
-        with self._lock:
-            if q in self._readers:
-                self._readers.remove(q)
-
-    def changed(self, *_):
-        """Something may have changed: whatever has, every reader is told."""
-        with self._lock:
-            if not self._readers:
-                self._told = {}
-                return
-            now = self.state()
-            out = []
-            for key in ("source", "playing", "progress", "volume"):
-                if now[key] == self._told.get(key):
-                    continue
-                if key == "source" and self._same_source(now[key], self._told.get(key)):
-                    # The same source with listeners come or gone.
-                    exp = dict(now[key][2]["primaryExperience"])
-                    exp.pop("_capabilities", None)
-                    out.append(("SOURCE_EXPERIENCE_CHANGED", "source", {"primaryExperience": exp}))
-                else:
-                    out.append(now[key])
-            self._told = dict(now)
-            readers = list(self._readers)
-        for item in out:
-            for q in readers:
-                try:
-                    q.put_nowait(item)
-                except queue.Full:
-                    pass
-
-    @staticmethod
-    def _same_source(a, b):
-        try:
-            return a[2]["primary"] == b[2]["primary"]
-        except (TypeError, KeyError, IndexError):
-            return False
-
-    def state(self):
-        """What the stream would say now, by what it is about."""
-        jid = nl_jid()
-        volume = ("VOLUME", "renderer", {"speaker": {
-            "level": _volume["level"], "muted": _volume["muted"],
-            "range": {"minimum": 0, "maximum": _volume["maximum"]}}})
-        found = _notify_source()
-        if found is None:
-            self._since.clear()
-            return {"source": ("SOURCE", "source", {}),
-                    "playing": ("NOW_PLAYING_ENDED", "playing", {}),
-                    "progress": ("PROGRESS_INFORMATION", "playing", {"state": "stop"}),
-                    "volume": volume}
-        source, state, playing = found
-        since = self._since.setdefault(source["id"], _notify_now())
-        exp = {"source": source, "listener": list(_beolink_listeners) + [jid],
-               "lastUsed": since, "state": state,
-               "_capabilities": {"supportedNotifications": [
-                   {"type": t, "kind": k} for t, k in (
-                       ("SOURCE", "source"), ("SOURCE_EXPERIENCE_CHANGED", "source"),
-                       ("NOW_PLAYING_ENDED", "playing"), ("PROGRESS_INFORMATION", "playing"),
-                       (playing, "playing"))]}}
-        if playing == "NOW_PLAYING_STORED_MUSIC":
-            cd, track = _active["cd"], _active["track"]
-            item = f"cd{cd}-{track}"
-            name, artist, album, cover = disc_words(cd, track)
-            images = ([{"url": cover, "size": "large", "mediatype": "image/jpeg"}]
-                      if cover else [])
-            now_playing = {"name": name,
-                           "duration": TRACK_SECONDS, "trackId": item, "trackImage": images,
-                           "artist": artist, "artistImage": [],
-                           "album": album, "albumImage": images,
-                           "playQueueItemId": item}
-            progress = {"state": state, "position": _active["progress"],
-                        "totalDuration": TRACK_SECONDS, "playQueueItemId": item}
-        elif plain_source(_active["source"]) is None:
-            cd, track = _active["cd"], _active["track"]
-            item = f"cd{cd}-{track}"
-            station, live = disc_station(cd, track)
-            now_playing = {"name": station, "genre": "", "country": "", "languages": "",
-                           "image": [], "liveDescription": live, "stationId": f"cd{cd}",
-                           "playQueueItemId": item}
-            progress = {"state": state, "position": _active["progress"], "playQueueItemId": item}
-        else:
-            item = _active["source"].lower()
-            plain = plain_source(_active["source"])
-            told = plain_playing(plain.slot)
-            art = cover_address(told.get("art", "")) if told.get("art") else ""
-            now_playing = {"name": told.get("name") or plain.name, "genre": "", "country": "",
-                           "languages": "",
-                           "image": [{"url": art, "size": "large", "mediatype": "image/jpeg"}]
-                           if art else [],
-                           "liveDescription": told.get("live", ""), "stationId": item,
-                           "playQueueItemId": item}
-            progress = {"state": state, "position": 0, "playQueueItemId": item}
-        return {"source": ("SOURCE", "source",
-                           {"primary": source["id"], "primaryJid": jid, "primaryExperience": exp}),
-                "playing": (playing, "playing", now_playing),
-                "progress": ("PROGRESS_INFORMATION", "playing", progress),
-                "volume": volume}
-
-
-beonotify = BeoNotify()
-notifier.after_send.append(beonotify.changed)
-
-
-def notify_line(item):
-    """One notification as the stream carries it."""
-    kind_type, kind, data = item
-    return (json.dumps({"notification": {"timestamp": _notify_now(), "type": kind_type,
-                                         "kind": kind, "data": data}}) + "\r\n\r\n").encode()
 
 
 def _notify_listeners_changed():
@@ -1745,7 +1571,7 @@ def playback_state():
     Nothing is playing, but every sub-object the app may walk into is present.
     """
     return {
-        "state": {"value": _active.get("state", "idle")},
+        "state": {"value": shown_state()},
         "source": current_source(),
         "progress": {"id": str(_active["track"]), "progress": _active["progress"],
                      "totalDuration": TRACK_SECONDS},
@@ -1778,6 +1604,9 @@ def current_source():
     "No source". It is still a complete MozartSource, because the app
     dereferences id and name.
     """
+    heard = _following()
+    if heard:
+        return mozart_source("beolink", peer_by_jid(heard).get("friendlyName", ""), "beolink")
     if not source_is_active():
         return mozart_source("", "", "unknown")
     plain = plain_source(_active["source"])
@@ -1857,167 +1686,6 @@ def activate_source(source_id):
     return False
 
 
-# Static GET responses. Field types follow the app's DTOs exactly; a wrong type
-# is as fatal as a missing field (docs/app-protocol.md §4).
-GET_ROUTES = {
-    "/api/v1/product/info": product_info,
-    "/api/v1/remote": remote_menu,
-    "/api/v1/playback/sources": playback_sources,
-    "/api/v1/state": lambda: {"power": {"value": _power["value"]}, "volume": volume_state()},
-    "/api/v1/state/power": lambda: {"value": _power["value"]},
-    "/api/v1/sound/volume": lambda: volume_state(),
-    "/api/v1/sound/volume/level": lambda: {"level": _volume["level"]},
-    "/api/v1/sound/volume/mute": lambda: {"muted": _volume["muted"]},
-    "/api/v1/sound/volume/settings": lambda: {"default": {"level": _volume["default"]},
-                                             "maximum": {"level": _volume["maximum"]}},
-    "/api/v1/content-triggers": lambda: {"items": []},
-    "/api/v1/playback/queue/settings": lambda: {
-        "consume": False, "gapless": True, "repeat": "none", "shuffle": False},
-    # A leader as soon as anyone listens, 204 otherwise. An empty leader is an
-    # empty group in the app (docs/app-protocol.md §9).
-    "/api/v1/beolink/audioleader": lambda: (
-        {"jid": nl_jid(),
-         "friendlyName": FRIENDLY, "audioTransport": OUR_TRANSPORT}
-        if _beolink_listeners else NO_CONTENT),
-
-    "/api/v1/content/active": lambda: active_content(),
-    "/api/v1/beolink/enabled": lambda: {"value": True},
-    "/api/v1/beolink/self": lambda: {"jid": nl_jid(),
-                                     "friendlyName": FRIENDLY},
-    # Objects with jid and audioTransport, not bare jid strings
-    # (docs/app-protocol.md §9).
-    "/api/v1/beolink/listeners": lambda: [
-        {"jid": j,
-         "audioTransport": peer_by_jid(j).get("audioTransport", "wireless")}
-        for j in _beolink_listeners],
-    # Every peer, including those already listening, and only jid. Filtering or
-    # adding fields broke it.
-    "/api/v1/beolink/available-listeners": lambda: [
-        {"jid": p["jid"]} for p in peers()],
-    "/api/v1/beolink/peers": lambda: [dict(p) for p in peers()],
-    "/api/v1/network": lambda: {"interfaces": [{"type": "wlan", "macAddress": MAC}]},
-    # The product has no software of B&O's to fetch, and says so: the app's
-    # setup asks it to download, then reads this until the state says whether
-    # there is an update, and skips the step on noUpdatesAvailable. The state
-    # is an object; a bare string reads to the app as a failed check.
-    "/api/v1/softwareupdate": lambda: {
-        "softwareVersion": FIRMWARE, "availableUpdate": "",
-        "state": {"value": "noUpdatesAvailable", "secondsRemaining": 0},
-        "updateProgress": 0, "updateType": "none"},
-    "/api/v1/setup/linein": lambda: {"enabled": True},
-    "/api/v1/hdmi": lambda: {"items": []},
-    "/api/v1/scenes": lambda: {},
-    "/api/v1/alarms": lambda: {},
-    "/api/v1/timers": lambda: {},
-    "/api/v1/sound/features": lambda: {},
-
-    # --- the endpoints the app asked for and previously got an empty {} ------
-    "/api/v1/cast/tos-accepted": lambda: {"accepted": True},
-    "/api/v1/cast/version": lambda: {"version": "1.56.500000"},
-    "/api/v1/playback/state": playback_state,
-    "/api/v1/playback/queue": lambda: {"items": []},
-    "/api/v1/playback/sources/active": current_source,
-    "/api/v1/proximity/settings": lambda: {"disabled": True},
-    "/api/v1/setup/enableusagereport": lambda: {"enabled": False},
-    "/api/v1/setup/presets": lambda: {},          # dict<string, MozartPreset>
-    "/api/v1/softwareupdate/settings": lambda: {"automaticUpdate": False},
-    "/api/v1/sound/settings/adjustments": lambda: {
-        "advancedBeamforming": 0, "ambience": 0.0, "bass": 0, "directivity": "omni",
-        "ecoMode": False, "fadein": False, "loudness": False, "treble": 0},
-    "/api/v1/sound/settings/toneTouch": lambda: {"x": 0.0, "y": 0.0, "z": 0.0},
-
-    # SpeakerLink: answer truthfully that we are a lone speaker. Saying
-    # "standalone" is safer than 404 here — it stops the app offering to pair us.
-    "/api/v1/speakerlink/role": lambda: {"role": "none", "desired": "none",
-                                         "channel": "all", "primary": ""},
-    "/api/v1/speakerlink/association": lambda: {
-        "name": FRIENDLY, "type": "standalone", "supported": ["standalone"],
-        "secondaries": [],
-        # Structurally present, semantically empty — `type: standalone` is what
-        # says we are not paired; these exist only so nothing NPEs reading them.
-        "primary": {"name": "", "channel": "left"},
-        "secondary": {"name": "", "channel": "left", "ipAddress": "", "serialNumber": ""}},
-
-    # The BeoZone surfaces a product serves and other products read
-    # (docs/app-protocol.md §10). Sources is where a peer fetches our catalogue.
-    # Each source as a pair of its id and itself, the way a product lists
-    # them; the app passes over any entry that is not such a pair.
-    "/BeoZone/Zone/Sources": lambda: {
-        "sources": [[s["id"], s] for s in beozone_sources()]},
-    # The service index a peer starts at; a product's own list.
-    "/": lambda: {"services": [
-        {"name": "BeoNotify", "path": "BeoNotify/"},
-        {"name": "BeoZone", "path": "BeoZone/"},
-        {"name": "BeoDevice", "path": "BeoDevice/"},
-        {"name": "BeoContent", "path": "BeoContent/"},
-        {"name": "BeoHome", "path": "BeoHome/"},
-        {"name": "BeoSecurity", "path": "BeoSecurity/"},
-        {"name": "Ping", "path": "Ping"}]},
-    "/BeoNotify": lambda: {"beoNotify": {"notifications": {
-        "_links": {"self": {"href": "./Notifications"}}}}},
-    "/BeoSecurity": lambda: {"Sessions": {
-        "_links": {"self": {"href": "./Sessions"}}}},
-    "/BeoHome": lambda: {"beoHome": {"profiles": [
-        {"name": "triggerProfile", "version": 1,
-         "_links": {"self": {"href": "./trigger/"}}}]}},
-    "/BeoZone/System": lambda: {"features": ["PRODUCTS"]},
-    # A product answers 200 with an empty body.
-    "/Ping": lambda: {},
-
-    # The shapes of a product's replies, with only the capabilities
-    # a BeoSound 9000 has; peers read the features lists before trying anything.
-    "/BeoZone/Zone": lambda: {"features": []},
-    "/BeoZone/Zone/Sound": lambda: {"features": ["VOLUME", "VOLUME_LEVEL"]},
-    "/BeoZone/Zone/Stream": lambda: {"features": ["PAUSE", "PLAY", "SKIP",
-                                                  "STOP"]},
-    "/BeoZone/Zone/List": lambda: {"features": ["STEP"]},
-    "/BeoZone/Zone/Sound/Volume/Speaker/Level": lambda: _editable("level", int(_volume["level"])),
-    "/BeoZone/Zone/Sound/Mode": lambda: {"mode": {"list": [
-        {"id": 1, "friendlyName": "default", "digit": 1,
-         "_links": {"/relation/modify": {"href": "./1"},
-                    "self": {"href": "./1"}}}], "active": 1}},
-    "/BeoZone/Zone/Sound/SpeakerGroup": lambda: {"speakerGroup": {"list": [
-        {"id": 1, "friendlyName": "SpeakerGroup HH1", "digit": 1,
-         "_capabilities": {"editable": ["friendlyName"]},
-         "_links": {"/relation/modify": {"href": "./1"},
-                    "self": {"href": "./1"}}}], "active": 1}},
-    "/BeoContent": lambda: {"sources": []},
-    "/BeoSecurity/Sessions": lambda: {"sessionList": {"session": []}},
-    "/BeoDevice/powerManagement": lambda: {"profile": {
-        "name": "powerManagementProfile", "version": 1,
-        "_links": {"self": {"href": "./"}},
-        "powerManagement": {
-            "standby": {
-                "powerState": ("standby" if _active["state"] != "started"
-                               else "on"),
-                "_capabilities": {"editable": ["powerState"],
-                                  "value": {"powerState": ["on", "standby"]}},
-                "_links": {"/relation/modify": {"href": "./standby"},
-                           "self": {"href": "./standby"}}}}}},
-
-    # A disc player has no queue, but the surface must exist and answer empty.
-    "/BeoZone/Zone/PlayQueue": lambda: {
-        "playQueue": {"playQueueItem": [],
-                      "_capabilities": {"editable": []}}},
-
-    "/BeoZone/System/Products": lambda: {"products": system_products()},
-
-    # Hardware a speaker lacks answers 404, as a real product does.
-    "/api/v1/sound/listening-modes/active": lambda: NOT_FOUND,
-    # No type: the product cannot measure the room, and the app's setup skips
-    # the step without counting it a failure.
-    "/api/v1/sound/settings/roomCompensation": lambda: {},
-    "/api/v1/setup/allowuserdataupload": lambda: dict(_user_data_upload),
-    "/api/v1/stand/info": lambda: NOT_FOUND,
-    "/api/v1/stand/endstops": lambda: NOT_FOUND,
-    "/api/v1/stand/status": lambda: NOT_FOUND,
-}
-
-# A product may answer routes no other product has. The Classics Adapter check
-# lives here rather than in the facade, because a speaker has no adapter.
-GET_ROUTES.update(PROFILE.extra_routes(MAC))
-
-
 def _apply_profile(profile):
     """Point every derived name at a new product.
 
@@ -2043,485 +1711,6 @@ def _apply_profile(profile):
     for path in [k for k in GET_ROUTES if k == "/api/v1/classics-adapter"]:
         del GET_ROUTES[path]
     GET_ROUTES.update(profile.extra_routes(MAC))
-
-
-# ---- Legacy BeoZone/BeoDevice (kept so older discovery paths still answer) ---
-def beodevice():
-    device = {
-        # Must agree with productType in the _beoremote announcement.
-        "productId": {"productType": nl_product_type(), "typeNumber": nl_type_number(),
-                      "serialNumber": SERIAL, "itemNumber": nl_item_number()},
-        "productFamily": "mozart",
-        "productFriendlyName": {"productFriendlyName": FRIENDLY},
-        "software": {"version": FIRMWARE},
-        "hardware": {"version": "S53", "type": nl_type_number(), "item": nl_item_number(),
-                     "serial": SERIAL, "mac": MAC},
-        "profiles": [{"name": "lineInSettingsProfile", "version": 1}],
-    }
-    # The icon a Moment draws for us, as a BeoLink Converter NL/ML sends it:
-    # the field alone changes, type, item and product type stay as they are.
-    if PROXY_ML_TYPE:
-        device["proxyMasterLinkType"] = PROXY_ML_TYPE
-    return {"beoDevice": device}
-
-
-def beozone_speaker():
-    """The product's own volume, read by a product listening to this one to show it."""
-    return {"level": int(_volume["level"]), "muted": bool(_volume["muted"]),
-            "range": {"minimum": 0, "maximum": int(_volume["maximum"])}}
-
-
-def _editable(key, value):
-    """One field of the volume, editable through a PUT to the same path."""
-    return {key: value, "_capabilities": {"editable": [key]},
-            "_links": {"/relation/modify": {"href": "./"}}}
-
-
-BEOZONE_SPEAKER = "/BeoZone/Zone/Sound/Volume/Speaker"
-# The transport as these surfaces name it, and the app's word for each.
-BEOZONE_STREAM = {"Play": "play", "Pause": "pause", "Forward": "skip", "Backward": "prev", "Stop": "stop"}
-
-LEGACY_ROUTES = {
-    "/BeoDevice": beodevice,
-    "/BeoZone/Zone/Sound/Volume": lambda: {"volume": {"speaker": beozone_speaker()}},
-    BEOZONE_SPEAKER: lambda: {"speaker": beozone_speaker()},
-    BEOZONE_SPEAKER + "/Muted": lambda: _editable("muted", bool(_volume["muted"])),
-}
-
-
-class Handler(BaseHTTPRequestHandler):
-    protocol_version = "HTTP/1.1"
-
-    # http.server sends headers and body separately; with Nagle on, every
-    # response waited ~15 ms for the client's ACK.
-    disable_nagle_algorithm = True
-
-    def _send(self, obj, code=200):
-        # HTTP forbids a body on a 204, and a client that reads for a
-        # Content-Length of 2 on one hangs on the next request.
-        if code == 204:
-            self.send_response(204)
-            self._flush_with_body(b"")
-            return
-        body = json.dumps(obj).encode()
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self._flush_with_body(body)
-
-    def _flush_with_body(self, body: bytes):
-        """end_headers() + body as a single send."""
-        self._headers_buffer.append(CRLF)
-        self.wfile.write(b"".join(self._headers_buffer) + body)
-        self._headers_buffer = []
-
-    def _read_body(self):
-        n = int(self.headers.get("Content-Length", 0) or 0)
-        return self.rfile.read(n) if n else b""
-
-    def do_GET(self):
-        parsed = urllib.parse.urlparse(self.path)
-        path = parsed.path.rstrip("/") or "/"
-        qs = urllib.parse.parse_qs(parsed.query)
-        # Who is asking matters as much as what they ask for: it decides
-        # whether a 404 hits the app, another product, or nobody.
-        log.info("GET  %-46s <- %s", self.path, self.client_address[0])
-
-        for prefix, handler in _served.items():
-            if path == prefix or path.startswith(prefix + "/"):
-                return handler(self, path)
-
-        # The long notification stream: line-delimited JSON, connection held
-        # open, every line beginning with '{' (docs/app-protocol.md §10).
-        if path == "/BeoNotify/Notifications":
-            log.info("     -> notification stream opened")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Connection", "keep-alive")
-            self.send_header("Cache-Control", "no-cache")
-            self._headers_buffer.append(CRLF)
-            self.wfile.write(b"".join(self._headers_buffer))
-            self._headers_buffer = []
-            q, first = beonotify.open()
-            try:
-                for item in first:
-                    self.wfile.write(notify_line(item))
-                self.wfile.flush()
-                while True:
-                    try:
-                        self.wfile.write(notify_line(q.get(timeout=NOTIFY_KEEPALIVE_S)))
-                    except queue.Empty:
-                        # An empty line keeps the connection, as a product's own does.
-                        self.wfile.write(b"\r\n")
-                    self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError, OSError):
-                log.info("     -> notification stream closed")
-            finally:
-                beonotify.close(q)
-            return
-
-        if path == "/api/v1/content":
-            start = qs.get("startWith", [""])[0]
-            items = content_items(start)
-            log.info("     -> %d content items for startWith=%r", len(items), start)
-            return self._send(items)
-
-        for table in (GET_ROUTES, LEGACY_ROUTES):
-            if path in table:
-                payload = table[path]()
-                if payload is NOT_FOUND:
-                    log.info("     -> 404 (feature not present on this product)")
-                    return self._send({}, 404)
-                if payload is NO_CONTENT:
-                    log.info("     -> 204 (no group yet)")
-                    return self._send({}, 204)
-                return self._send(payload)
-
-        # The app reads the group out of this BeoZone surface: who can be
-        # added, and who listens now. The source id is the BeoZone shape,
-        # CD:jid, not a Mozart content path (docs/app-protocol.md §10).
-        if path == "/BeoZone/Zone/ActiveSources":
-            jid = nl_jid()
-            cds = [f"CD:{jid}"]
-            free = [p["jid"] for p in peers()]
-            return self._send({"primaryExperience": {
-                "source": {
-                    "id": f"CD:{jid}",
-                    "friendlyName": "Beosound 9000",
-                    "sourceType": {"type": "CD"},
-                    "category": "MUSIC",
-                    "inUse": True,
-                    "linkable": True,
-                    "product": {"jid": jid, "friendlyName": FRIENDLY},
-                    "_capabilities": {"editable": ["id"], "value": {"id": cds}},
-                },
-                "listenerList": {
-                    "listener": [{"jid": j} for j in _beolink_listeners],
-                    "_capabilities": {"editable": ["listener.jid"],
-                                      "value": {"listener.jid": free}},
-                    "_links": {"/relation/create":
-                               {"href": "./primaryExperience/"}},
-                },
-            }})
-
-        # 404, not {}: see NOT_FOUND.
-        log.warning("     UNHANDLED GET %s  -> 404 (add a route if the app needs it)", path)
-        self._send({}, 404)
-
-    def _write_like(self, verb):
-        body = self._read_body()
-        parsed = urllib.parse.urlparse(self.path)
-        path = parsed.path.rstrip("/")
-        log.info("%s %s  body=%s", verb, self.path, body[:400].decode("utf-8", "replace"))
-
-        for prefix, handler in _served.items():
-            if path == prefix or path.startswith(prefix + "/"):
-                self.body = body
-                return handler(self, path)
-
-        # The app talks to a product it knows as a converter over the
-        # BeoZone surface: choosing the source, bringing listeners in and
-        # letting them go, and standby, by removing the experience. Its own
-        # screen for such a product has no keypad, but other products may
-        # send digits.
-        if path == "/BeoZone/Zone/ActiveSources" and verb.strip() in ("POST", "PUT"):
-            try:
-                data = json.loads(body or b"{}")
-            except ValueError:
-                return self._send({"error": "bad json"}, 400)
-            source = ((data.get("primaryExperience") or {}).get("source") or {}) if isinstance(data, dict) else {}
-            return self._send({}, 200 if activate_zone_source(source.get("id")) else 404)
-        # A digit, as a converter passes it to the machine: on discs, the disc.
-        if path == "/BeoZone/Zone/Digits" and verb.strip() in ("POST", "PUT"):
-            try:
-                data = json.loads(body or b"{}")
-            except ValueError:
-                return self._send({"error": "bad json"}, 400)
-            digit = data.get("digits") if isinstance(data, dict) else None
-            if not isinstance(digit, int) or isinstance(digit, bool):
-                return self._send({}, 400)
-            return self._send({}, 200 if trigger_content(f"{CLASSICS_PREFIX}{digit}") else 404)
-        if path == "/BeoZone/Zone/ActiveSources/primaryExperience":
-            if verb.strip() == "DEL":
-                jid = urllib.parse.parse_qs(parsed.query).get("jid", [""])[0]
-                if jid:
-                    unexpand(jid)
-                else:
-                    go_standby()
-                return self._send({}, 200)
-            try:
-                data = json.loads(body or b"{}")
-            except ValueError:
-                return self._send({"error": "bad json"}, 400)
-            listener = (data.get("listener") or data.get("Listener") or {}) if isinstance(data, dict) else {}
-            jid = listener.get("jid") if isinstance(listener, dict) else None
-            if not jid:
-                return self._send({}, 400)
-            return self._send({}, 200 if expand_to(jid) else 404)
-
-        # What other products send to a product's BeoZone surface: PUT and
-        # POST alike, since they differ between them.
-        if path.startswith("/BeoZone/Zone/Stream/"):
-            command = BEOZONE_STREAM.get(path[len("/BeoZone/Zone/Stream/"):])
-            return self._send({}, 204 if command and playback_command(command) == 200 else 404)
-        if path in (BEOZONE_SPEAKER, BEOZONE_SPEAKER + "/Level", BEOZONE_SPEAKER + "/Muted"):
-            try:
-                data = json.loads(body or b"{}")
-            except ValueError:
-                return self._send({"error": "bad json"}, 400)
-            values = data.get("speaker", data) if isinstance(data, dict) else {}
-            level = values.get("level")
-            level = level if isinstance(level, (int, float)) and not isinstance(level, bool) else None
-            muted = values.get("muted") if isinstance(values.get("muted"), bool) else None
-            if level is None and muted is None:
-                return self._send({}, 400)
-            set_volume(level=level, muted=muted)
-            return self._send({}, 204)
-
-        if path.startswith("/api/v1/sound/volume"):
-            try:
-                data = json.loads(body or b"{}")
-            except ValueError:
-                return self._send({"error": "bad json"}, 400)
-            # The app takes 201 as done on these three, and anything else as
-            # a failure: a 200 moves the volume and still shows an error.
-            if path.endswith("/level"):
-                return self._send(set_volume(level=data.get("level")), 201)
-            if path.endswith("/mute"):
-                return self._send(set_volume(muted=data.get("muted")), 201)
-            if path.endswith("/settings"):
-                mx = data.get("maximum", {}).get("level") if isinstance(data.get("maximum"), dict) else None
-                if mx:
-                    # The owner may lower the top, not raise it past the scale.
-                    _volume["maximum"] = min(int(mx), PROFILE.volume_maximum)
-                df = data.get("default", {}).get("level") if isinstance(data.get("default"), dict) else None
-                if df is not None:
-                    set_default_volume(df)
-                return self._send(volume_state(), 201)
-            return self._send(set_volume(level=(data.get("level") or {}).get("level")
-                                         if isinstance(data.get("level"), dict) else data.get("level"),
-                                         muted=(data.get("muted") or {}).get("muted")
-                                         if isinstance(data.get("muted"), dict) else data.get("muted")), 200)
-
-        # PUT state/standby is the app's power button; state/power {"value":
-        # "on"} wakes the product (docs/app-protocol.md §5).
-        if path == "/api/v1/state/standby":
-            log.info("     -> the app switches off (standby)")
-            go_standby(from_app=True)
-            return self._send({}, 200)
-        if path == "/api/v1/state/power":
-            try:
-                want = json.loads(body or b"{}").get("value", "on")
-            except ValueError:
-                return self._send({"error": "bad json"}, 400)
-            if want == "on":
-                wake_last()
-                set_power("on")
-            else:
-                go_standby(from_app=True)
-            return self._send({}, 200)
-
-        if path.startswith("/api/v1/content/") and path.endswith("/trigger"):
-            uri = urllib.parse.unquote(
-                path[len("/api/v1/content/"):-len("/trigger")])
-            return self._trigger_content(uri)
-
-        if path.startswith("/api/v1/content-trigger/"):
-            trigger_id = urllib.parse.unquote(path[len("/api/v1/content-trigger/"):])
-            if verb.strip() == "POST":
-                # POST activates the trigger; PUT only renames it.
-                return self._activate(trigger_id)
-            log.info("     -> content trigger modified: %s", trigger_id)
-            return self._send({}, 200)
-
-        if path.startswith("/api/v1/playback/sources/active/"):
-            return self._activate(urllib.parse.unquote(
-                path[len("/api/v1/playback/sources/active/"):]))
-
-        if path.startswith("/api/v1/playback/command/"):
-            return self._command(path[len("/api/v1/playback/command/"):])
-
-        # Private control endpoints for the Master Link side, outside the Mozart
-        # API; the app never calls them (docs/app-protocol.md §5).
-        if path.startswith("/api/v1/_ml/key/"):
-            key = path[len("/api/v1/_ml/key/"):].strip().lower()
-            if _ml is None:
-                return self._send({"error": "no machine attached"}, 409)
-            if key == "linkroom":
-                log.info("     -> _ml/key: link-room request 0x45 (measurement)")
-                _ml.player.request_distribution()
-                return self._send({"sent": "linkroom"}, 200)
-            if key == "oracle":
-                try:
-                    src = _ml.player.distributed_source(timeout=1.5)
-                except Exception as e:      # noqa: BLE001
-                    return self._send({"error": str(e)}, 500)
-                log.info("     -> _ml/key: oracle 0x08 -> %r", src)
-                return self._send({"distributed": src}, 200)
-            # A key with its telegram spelled out, for finding the form the
-            # machine answers to: 0x60,src=0x7a,dest=0x0f,rel
-            if "," in key and hasattr(_ml, "raw_key"):
-                try:
-                    sent = _ml.raw_key(key)
-                except ValueError as e:
-                    return self._send({"error": str(e)}, 400)
-                log.info("     -> _ml/key: %s (measurement, not the app)", sent)
-                return self._send({"sent": sent}, 200)
-            try:
-                k = int(key, 0) if key[:1].isdigit() else key
-            except ValueError:
-                return self._send({"error": "key must be a name or a number"}, 400)
-            log.info("     -> _ml/key: %r (measurement, not the app)", k)
-            ml_send(k)
-            return self._send({"sent": key}, 200)
-
-        if path.startswith("/api/v1/_ml/telegram/") and hasattr(_ml, "raw_telegram"):
-            try:
-                sent = _ml.raw_telegram(path[len("/api/v1/_ml/telegram/"):].strip())
-            except ValueError as e:
-                return self._send({"error": str(e)}, 400)
-            log.info("     -> _ml/telegram: %s (measurement, not the app)", sent)
-            return self._send({"sent": sent}, 200)
-
-        if path.startswith("/api/v1/_ml/volume-form/") and hasattr(_ml, "set_volume_form"):
-            try:
-                form = _ml.set_volume_form(path[len("/api/v1/_ml/volume-form/"):])
-            except ValueError as e:
-                return self._send({"error": str(e)}, 400)
-            log.info("     -> _ml/volume-form: %s", form)
-            return self._send({"form": form}, 200)
-
-        if path == "/api/v1/_ml/state":
-            try:
-                data = json.loads(body or b"{}")
-            except ValueError:
-                return self._send({"error": "bad json"}, 400)
-            try:
-                res = apply_ml_state(data.get("cd"), data.get("track"), data.get("state"))
-            except ValueError as e:
-                return self._send({"error": str(e)}, 400)
-            return self._send(res, 200)
-
-        # BeoLink multiroom, the app-facing flow. The audio is the BeoLink plane,
-        # plugged in as _beolink_out. Everything the app sends here is logged,
-        # because nothing documents it (docs/app-protocol.md §9).
-        if path == "/api/v1/product/info/friendlyname" and verb.strip() == "PUT":
-            try:
-                data = json.loads(body or b"{}")
-            except ValueError:
-                return self._send({"error": "bad json"}, 400)
-            name = data.get("friendlyName") if isinstance(data, dict) else None
-            if not isinstance(name, str) or not rename(name):
-                return self._send({"error": "the name cannot be used"}, 400)
-            return self._send({}, 204)
-
-        if path == "/api/v1/setup/allowuserdataupload" and verb.strip() == "PUT":
-            try:
-                data = json.loads(body or b"{}")
-            except ValueError:
-                return self._send({"error": "bad json"}, 400)
-            allowed = data.get("allowed") if isinstance(data, dict) else None
-            if not isinstance(allowed, bool):
-                return self._send({"error": "allowed is true or false"}, 400)
-            _user_data_upload["allowed"] = allowed
-            return self._send(dict(_user_data_upload), 201)
-
-        # A listening mode the app's setup creates: taken, though a product
-        # with no speaker of its own has nothing to apply it to.
-        if path == "/api/v1/sound/listening-modes" and verb.strip() == "POST":
-            try:
-                data = json.loads(body or b"{}")
-            except ValueError:
-                return self._send({"error": "bad json"}, 400)
-            mode = data.get("id", 1) if isinstance(data, dict) else 1
-            return self._send({"href": f"./{mode}"}, 201)
-
-        # Download and install are taken, as the app requires, with 201: any
-        # other code reads to it as a failed update and stalls its setup.
-        if path in ("/api/v1/softwareupdate/download", "/api/v1/softwareupdate/install"):
-            return self._send({}, 201)
-
-        if path.startswith("/api/v1/beolink/expand/"):
-            jid = urllib.parse.unquote(path[len("/api/v1/beolink/expand/"):])
-            log.warning("     -> APPEN BEDER OS UDVIDE TIL %s  (body=%r)",
-                        jid, (body or b"")[:200])
-            if not expand_to(jid):
-                return self._send({"error": "Remote device not found"}, 404)
-            return self._send({}, 202)
-
-        if path.startswith("/api/v1/beolink/unexpand/"):
-            unexpand(urllib.parse.unquote(path[len("/api/v1/beolink/unexpand/"):]))
-            return self._send({}, 202)
-
-        if path.startswith("/api/v1/beolink/join/"):
-            jid = urllib.parse.unquote(path[len("/api/v1/beolink/join/"):])
-            log.warning("     -> the app asks US to join %s  (body=%r)",
-                        jid, (body or b"")[:200])
-            # The app keeps the request id and waits for a join result that
-            # carries it; without one its own timer reports a failure, even
-            # while the audio is arriving.
-            request_id = str(uuid.uuid4())
-            if _beolink_in is not None:
-                _beolink_in.join(jid, lambda joined: _join_result(jid, request_id, joined))
-            return self._send({"jid": jid, "requestID": request_id,
-                               "result": "/api/v1/beolink/join/result/" + request_id}, 202)
-
-        if path == "/api/v1/beolink/leave":
-            log.warning("     -> the app asks us to leave the group")
-            if _beolink_in is not None:
-                _beolink_in.leave()
-            _beolink_listeners.clear()
-            if _beolink_out is not None:
-                _beolink_out.clear()
-            _notify_listeners_changed()
-            return self._send({}, 202)
-        if path.startswith("/api/v1/remote/"):
-            item_id = path[len("/api/v1/remote/"):]
-            try:
-                label = json.loads(body or b"{}").get("label")
-            except ValueError:
-                label = None
-            if label:
-                _remote_labels[item_id] = label
-                log.info("     -> remote menu item %s renamed to %r (persisted)",
-                         item_id, label)
-            else:
-                log.info("     -> remote menu item %s updated", item_id)
-            return self._send({}, 200)
-
-        log.warning("     UNHANDLED %s %s  -> returning {}", verb, path)
-        self._send({})
-
-    def _command(self, command):
-        """POST api/v1/playback/command/{play|pause|stop|skip|prev}"""
-        return self._send({}, playback_command(command))
-
-    def _trigger_content(self, uri):
-        """POST api/v1/content/{uri}/trigger: how the app selects a disc.
-
-        Not playback/sources/active/{id}; see docs/app-protocol.md §5.
-        """
-        return self._send({}, 200 if trigger_content(uri) else 404)
-
-    def _activate(self, source_id):
-        """POST api/v1/playback/sources/active/{id}."""
-        found = activate_source(source_id)
-        return self._send({}, 200 if found or not source_id.rsplit("/", 1)[-1].isdigit() else 404)
-
-    def do_PUT(self):
-        self._write_like("PUT ")
-
-    def do_POST(self):
-        self._write_like("POST")
-
-    def do_PATCH(self):
-        self._write_like("PATC")
-
-    def do_DELETE(self):
-        self._write_like("DEL ")
-
-    def log_message(self, *a):   # silence BaseHTTPRequestHandler's own logging
-        pass
 
 
 def get_lan_ip():
@@ -2813,6 +2002,16 @@ def _no_beolink_out(*args, **kwargs):
     but "expand to" produces no audio."""
     log.error("no BeoLink audio side was handed in: expand and unexpand answer without sound")
     return None
+
+
+# Imported last, because these read the facade's names as they load.
+from .beozone import BeoNotify, beozone_sources  # noqa: E402
+from .static import GET_ROUTES  # noqa: E402
+from .http import Handler  # noqa: E402
+
+# The stream hangs on this module's notifier, so it is made where that is.
+beonotify = BeoNotify()
+notifier.after_send.append(beonotify.changed)
 
 
 def main():

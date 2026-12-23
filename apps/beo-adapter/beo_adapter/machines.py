@@ -314,6 +314,8 @@ def sources_for(machine: Optional[Machine]) -> Tuple[SourceDescriptor, ...]:
 class NoMachine(facade.MlBackend):
     """Nothing on the other side: every command is logged and goes nowhere."""
 
+    answers = False
+
     def press(self, key):
         log.info("(no machine) press %s", key)
 

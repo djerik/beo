@@ -197,6 +197,13 @@ def test_a_station_is_picked_by_digit_and_stepped_through(product):
     assert ("display", ("Two", "Artist - Song")) in product.inner.done
 
 
+def test_an_own_source_answers_a_skip_even_with_no_machine(product):
+    product.inner.answers = False
+    assert product.answers is False
+    product.select_source(RADIO)
+    assert product.answers is True
+
+
 def test_pausing_an_own_source_stops_its_sound_and_play_brings_it_back(product):
     product.select_source(LINEIN)
     assert until(lambda: len(Playback.made) == 1)

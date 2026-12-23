@@ -160,6 +160,18 @@ def test_no_machine_takes_every_command_and_plays_nothing():
     assert backend.request_audio() is False
 
 
+def test_with_no_machine_the_product_steps_the_track_itself(monkeypatch):
+    """Nothing answers a skip key, so the track the app is shown moves on here."""
+    from beo.mozart import facade
+    monkeypatch.setattr(facade, "_ml", NoMachine())
+    monkeypatch.setitem(facade._active, "track", 1)
+    monkeypatch.setitem(facade._active, "state", "started")
+    assert facade.playback_command("skip") == 200
+    assert facade._active["track"] == 2
+    assert facade.playback_command("prev") == 200
+    assert facade._active["track"] == 1
+
+
 def test_the_capture_card_comes_from_the_configuration_unless_said_by_hand(monkeypatch):
     for name in ("BEO_NAME", "BEO_BEOLINK"):
         monkeypatch.delenv(name, raising=False)

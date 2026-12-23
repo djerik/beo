@@ -40,8 +40,10 @@ the product types compiled into it, and only `beolab-8` has been verified
 against it; the installer lists the others, which are there to be tried. The
 log says what the app asks a given product for that it does not answer. The
 type number is the first field of the jid, so changing the product changes the
-jid: the app sees a new product and forgets the old one, exactly as with the
-serial. Change it, restart the service, and set the product up again in the app.
+jid: the app sees a new product, exactly as with the serial. The app keeps the
+jid it read when the product was added, so an entry left from before asks
+other products to join a jid nobody has any more. Change it, restart the
+service, remove the old product in the app and set it up again.
 [product-matrix.md](product-matrix.md) is the list of types still to be tried.
 
 `BEO_MACHINE` is the classic product behind this one: `bs9000`, or `none`. It

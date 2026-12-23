@@ -49,6 +49,22 @@ the application share one version.
   there over plain http, instead of each fetching it from the archive, which
   takes seconds and only answers over https. Whether a product that showed no
   cover before shows this one has not been tried.
+- **Changing the product type says what to do in the app.** The app keeps the
+  identity it read when the product was added, so after a change the old
+  product is removed in the app and this one added again; until then other
+  products cannot join it.
+- **Without a machine, skip changes the track.** A product with no machine
+  behind it steps the track itself, so it can be tried on its own.
+
+### Fixed
+
+- **A listener shows what it listens to.** A product listening to another
+  names it as its leader, shows a BeoLink source named after it, and shows
+  what it plays and whether it plays. The app treats a product as part of a
+  group only from that.
+- **A listener joining a disc that plays no longer restarts it.** The disc
+  was chosen again, which could start it over, and the machine was switched
+  off when the listener left.
 
 ## 0.5.0 — 2026-12-21
 

@@ -5,7 +5,8 @@ import types
 
 import pytest
 
-from beo.mozart import facade
+from beo.mozart import facade
+from beo.mozart import beozone
 
 
 @pytest.fixture
@@ -27,21 +28,21 @@ def write(path, body, verb="PUT "):
 
 
 def test_volume_is_the_products_own(volume):
-    assert facade.LEGACY_ROUTES["/BeoZone/Zone/Sound/Volume"]() == {
+    assert beozone.LEGACY_ROUTES["/BeoZone/Zone/Sound/Volume"]() == {
         "volume": {"speaker": {"level": 27, "muted": False, "range": {"minimum": 0, "maximum": 70}}}}
-    level = facade.GET_ROUTES[facade.BEOZONE_SPEAKER + "/Level"]()
+    level = facade.GET_ROUTES[beozone.BEOZONE_SPEAKER + "/Level"]()
     assert level["level"] == 27 and level["_capabilities"] == {"editable": ["level"]}
 
 
 def test_speaker_put_moves_the_volume(volume):
-    assert write(facade.BEOZONE_SPEAKER + "/Level", {"level": 35}) == 204
+    assert write(beozone.BEOZONE_SPEAKER + "/Level", {"level": 35}) == 204
     assert volume["level"] == 35
-    assert write(facade.BEOZONE_SPEAKER, {"speaker": {"muted": True}}, "POST") == 204
+    assert write(beozone.BEOZONE_SPEAKER, {"speaker": {"muted": True}}, "POST") == 204
     assert volume["muted"] is True
 
 
 def test_speaker_put_without_a_value_is_refused(volume):
-    assert write(facade.BEOZONE_SPEAKER + "/Level", {"level": True}) == 400
+    assert write(beozone.BEOZONE_SPEAKER + "/Level", {"level": True}) == 400
     assert volume["level"] == 27
 
 

@@ -26,6 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 os.environ.setdefault("BEO_SERIAL", "99000100")
 
 from beo.mozart import facade  # noqa: E402
+from beo.mozart import beozone  # noqa: E402
 
 # A synthetic network. The recorded answers must never carry the addresses or
 # serial numbers of anybody's actual products.
@@ -216,13 +217,81 @@ def test_the_icon_is_sent_as_a_converter_sends_it_and_only_when_there_is_one():
     """A BeoLink Converter NL/ML changes proxyMasterLinkType and nothing else
     when its icon is changed; a Moment then draws the machine. With no icon
     the field is left out, as before the setting existed."""
-    assert "proxyMasterLinkType" not in facade.beodevice()["beoDevice"]
+    assert "proxyMasterLinkType" not in beozone.beodevice()["beoDevice"]
     profile = ClassicsAdapterProfile()
     profile.proxy_masterlink_type = "BEOSOUND_9000"
     try:
         facade._apply_profile(profile)
-        device = facade.beodevice()["beoDevice"]
+        device = beozone.beodevice()["beoDevice"]
         assert device["proxyMasterLinkType"] == "BEOSOUND_9000"
         assert device["productId"]["productType"] == "CA17", "what an M3 knows us by stays"
     finally:
         facade._apply_profile(ClassicsAdapterProfile())
+
+
+def test_a_listener_names_the_product_it_listens_to_as_its_leader():
+    """The app finds a listener's group by asking the listener for its leader.
+    A listener that answered nothing was drawn in no group while the sound
+    arrived."""
+    leader = SYNTHETIC_PEERS[0]
+
+    class In:
+        listening_to = leader["jid"]
+    assert facade.GET_ROUTES["/api/v1/beolink/audioleader"]() is facade.NO_CONTENT
+    facade._beolink_in = In()
+    try:
+        answered = answer("/api/v1/beolink/audioleader")
+    finally:
+        facade._beolink_in = None
+    assert answered["jid"] == leader["jid"]
+    assert answered["friendlyName"] == leader["friendlyName"]
+    assert answered["audioTransport"] in ("wired", "wireless")
+
+
+def test_a_listener_shows_a_beolink_source_and_what_the_leader_plays():
+    """The app takes a Mozart product to be a follower only while its source
+    is of the type beolink; any other source drops the leader."""
+    leader = SYNTHETIC_PEERS[0]
+
+    class In:
+        listening_to = leader["jid"]
+        source_state = "play"
+        playing = {"station": "", "artist": "Artist", "title": "Song", "image": ""}
+    sent = []
+    send = facade.notifier.send
+    facade.notifier.send = lambda kind, payload: sent.append((kind, payload))
+    facade._beolink_in = In()
+    try:
+        facade.following_changed()
+        state = facade.playback_state()
+        In.source_state = "pause"
+        paused = facade.shown_state()
+    finally:
+        facade._beolink_in = None
+        facade.notifier.send = send
+    assert state["source"]["type"]["value"] == "beolink"
+    assert state["state"]["value"] == "started" and paused == "paused"
+    assert state["metadata"]["remoteLeader"]["jid"] == leader["jid"]
+    assert (state["metadata"]["artistName"], state["metadata"]["title"]) == ("Artist", "Song")
+    kinds = [k for k, _ in sent]
+    assert kinds[:2] == ["WebSocketEventSourceChange", "WebSocketEventPlaybackSource"]
+    assert dict(sent)["WebSocketEventSourceChange"]["type"]["value"] == "beolink"
+    assert facade.current_source()["type"]["value"] != "beolink"
+
+
+def test_a_disc_that_plays_is_not_chosen_again_for_a_listener(monkeypatch):
+    """A listener asking for CD while a disc plays leaves the machine alone:
+    chosen again, a machine starts the disc over, and the machine counted as
+    switched on for the listener goes to standby when the listener leaves."""
+    asked = []
+
+    class Machine:
+        def select_source(self, slot):
+            asked.append(slot)
+    monkeypatch.setattr(facade, "_ml", Machine())
+    monkeypatch.setitem(facade._active, "source", None)
+    monkeypatch.setitem(facade._active, "state", "started")
+    assert facade.ml_select_source("CD") is False and asked == []
+    assert facade.ml_select_source("RADIO") is True and asked == ["RADIO"]
+    monkeypatch.setitem(facade._active, "state", "stopped")
+    assert facade.ml_select_source("CD") is True and asked == ["RADIO", "CD"]

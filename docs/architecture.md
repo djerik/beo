@@ -135,7 +135,7 @@ beo/
 │  ├─ networklink/    beo-networklink   beocore, fps, ptp, audio, discovery, nsdk, sources,
 │  │                                    configuration
 │  │                                    roles/     source, listener
-│  └─ mozart/         beo-mozart        facade, ws, profile
+│  └─ mozart/         beo-mozart        facade, http, static, beozone, ws, profile
 ├─ apps/
 │  └─ beo-adapter/    the service: main, machines, ml_bridge, classics_adapter_profile,
 │                     streaming, listening, speaker, web

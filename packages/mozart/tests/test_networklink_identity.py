@@ -3,6 +3,7 @@ what the app sees."""
 import pytest
 
 from beo.mozart import facade
+from beo.mozart import beozone
 
 
 @pytest.fixture
@@ -15,13 +16,13 @@ def converter(monkeypatch):
 def test_left_alone_the_others_see_what_the_app_sees():
     assert facade.nl_jid() == "%s.%s.%s@products.bang-olufsen.com" % (
         facade.TYPE_NUMBER, facade.ITEM_NUMBER, facade.SERIAL)
-    assert facade.beodevice()["beoDevice"]["productId"]["productType"] == facade.PRODUCT_TYPE
+    assert beozone.beodevice()["beoDevice"]["productId"]["productType"] == facade.PRODUCT_TYPE
 
 
 def test_as_a_converter_every_surface_the_others_read_says_so(converter):
     jid = "1790.1179011.%s@products.bang-olufsen.com" % facade.SERIAL
     assert facade.nl_jid() == jid
-    product = facade.beodevice()["beoDevice"]["productId"]
+    product = beozone.beodevice()["beoDevice"]["productId"]
     assert (product["productType"], product["typeNumber"], product["itemNumber"]) == (
         "BEOLINK_CONVERTER_NL_ML", "1790", "1179011")
     assert facade.system_products()[0]["jid"] == jid
@@ -38,7 +39,7 @@ def test_described_as_a_converter_under_the_app_s_jid(converter):
     facade.set_networklink_identity("1790", "1179011", "BEOLINK_CONVERTER_NL_ML", jid_too=False)
     assert facade.nl_jid() == "%s.%s.%s@products.bang-olufsen.com" % (
         facade.TYPE_NUMBER, facade.ITEM_NUMBER, facade.SERIAL)
-    product = facade.beodevice()["beoDevice"]["productId"]
+    product = beozone.beodevice()["beoDevice"]["productId"]
     assert (product["productType"], product["typeNumber"]) == ("BEOLINK_CONVERTER_NL_ML", "1790")
 
 

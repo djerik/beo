@@ -488,6 +488,17 @@ join event with `type=expand`.
 204 otherwise. By all appearances this is where the app gets the group it
 draws: an empty leader is an empty group, however well the audio is playing.
 
+A listener answers with the product it listens to. The app finds a Mozart
+listener's group by asking the listener for its leader and looking that jid
+up among its products; a listener answering 204 while the sound arrived was
+in no group.
+
+The app also takes a Mozart product to be a follower only while its active
+source is of the type `beolink`, and drops the leader on a source change of
+any other type. A listener therefore shows a `beolink` source named after the
+leader, the leader's playing or paused state, and `remoteLeader` in the
+metadata, and sends the source change when listening begins and ends.
+
 ### Expand flow
 
 `api/v1/beolink/{expand,unexpand,join}/{jid}` and `/leave`.

@@ -440,6 +440,7 @@ class BeolinkIn:
         self._remember(cur)
         self.playing = now_playing(cur.status)
         self.source_state = playback_state(cur.status) or "play"
+        facade.following_changed()
         outputs = Outputs()
         outputs.muted = self.source_state != "play"
         self.outputs = outputs
@@ -486,16 +487,20 @@ class BeolinkIn:
     def _notified(self, kind: str, xml: str) -> None:
         """The source says what is playing again whenever it changes."""
         playing = now_playing(xml)
+        told = (playing is not None and playing != self.playing)
         if playing is not None:
             self.playing = playing
         state = playback_state(xml)
         if state:
+            told = told or state != self.source_state
             self.source_state = state
             outputs = self.outputs
             if outputs is not None and outputs.muted != (state != "play"):
                 outputs.muted = state != "play"
                 log.info("the source %s: the outputs are %s", "plays" if state == "play" else
                          "pauses", "muted" if outputs.muted else "playing again")
+        if told and self.role.current is not None:
+            facade.following_changed()
         lines = playing_lines(xml)
         if lines and lines != self._lines:
             self._lines = lines
@@ -520,6 +525,8 @@ class BeolinkIn:
         ended = getattr(self.machine, "network_source_stopped", None)
         if ended is not None and self.role.current is None:
             ended()
+        if self.role.current is None:
+            facade.following_changed()
 
     @staticmethod
     def _refused(cur: Listening, reason: str) -> None:

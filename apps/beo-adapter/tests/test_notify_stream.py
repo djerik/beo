@@ -14,6 +14,7 @@ import pytest
 os.environ.setdefault("BEO_SERIAL", "99000100")
 
 from beo.mozart import facade  # noqa: E402
+from beo.mozart import beozone  # noqa: E402
 from beo_adapter.classics_adapter_profile import ClassicsAdapterProfile  # noqa: E402
 
 PEER = "2730.1200322.90000010@products.bang-olufsen.com"
@@ -108,7 +109,7 @@ def test_a_named_track_carries_its_title_artist_and_cover():
 
 
 def test_each_notification_is_a_line_of_its_own_as_a_product_writes_it():
-    line = facade.notify_line(("VOLUME", "renderer", {"speaker": {"level": 3}}))
+    line = beozone.notify_line(("VOLUME", "renderer", {"speaker": {"level": 3}}))
     assert line.startswith(b"{") and line.endswith(b"}\r\n\r\n")
     n = json.loads(line)["notification"]
     assert n["type"] == "VOLUME" and n["kind"] == "renderer" and "T" in n["timestamp"]
