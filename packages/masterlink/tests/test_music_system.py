@@ -277,3 +277,16 @@ def test_a_repeated_status_is_told_again_while_the_product_disagrees(fake_bus):
     p.agrees = lambda state: False
     tr.inject(status(4, 7, 0x02, 0x2A))
     assert wait_until(lambda: len(told) == 1 and told[0].track == 7)
+
+
+def test_back_on_the_discs_from_another_source_with_the_same_status(fake_bus):
+    p, m, tr = make(fake_bus)
+    tr.inject(status(1, None, 0x02, 0x00))
+    assert wait_until(lambda: p.state.source == 0x8D)
+    radio = bytearray(status(1, 1, 0x02, 0x00).raw)
+    radio[5] = radio[10] = 0x6F
+    radio[-2] = checksum(bytes(radio[:-2]))
+    tr.inject(Telegram.parse(bytes(radio)))
+    assert wait_until(lambda: p.state.source == 0x6F)
+    tr.inject(status(1, None, 0x02, 0x00))      # the status from before, no change bits
+    assert wait_until(lambda: p.state.source == 0x8D)

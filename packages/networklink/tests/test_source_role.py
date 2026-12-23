@@ -12,7 +12,8 @@ from beo.networklink.beocore import IdCounter, Stanza
 from beo.networklink.discovery import Peer
 from beo.networklink.fps import FORMAT_44100, MonotonicClock
 from beo.product.identity import ProductIdentity
-from beo.networklink.sources import Catalog, SOURCES, STANDARD_SOURCES, Volume
+from beo.networklink.sources import (Catalog, NowPlaying, SOURCES, STANDARD_SOURCES,
+                                     StoredMusic, Volume)
 from beo.networklink.roles.source import Listener, SourceRole
 
 IDENT = ProductIdentity.from_jid(pinned.OUR_JID, pinned.OUR_NAME, pinned.OUR_MAC)
@@ -499,3 +500,34 @@ def test_a_refused_listener_is_taken_off_and_the_others_keep_streaming():
     assert role.listener(other_peer.jid) is other
     assert other.streaming.is_set() and other.fps is not None
     assert ("fps.stop",) not in other_log
+
+
+def test_a_listener_that_was_shown_a_track_is_told_it_ended_when_a_plain_source_takes_over():
+    log = []
+    replies = {"50910": "<iq type='result'><FullStatus/></iq>",
+               "50911": "<GetVolume><volume>13</volume></GetVolume>",
+               "50912": "<GetVolumeMuted><muted>0</muted></GetVolumeMuted>",
+               "50913": "<range><minimum>0</minimum><maximum>90</maximum></range>"}
+    role, session = make_role(log, replies)
+    settled = threading.Event()
+    role.on_listener_joined = lambda p: settled.set()
+    lis = role.adopt(PEER, session, Audio(), SOURCES["CD"])
+    role._handle(lis, Stanza(connect_stanza().xml.replace("beoradio", "CD")))
+    assert settled.wait(5)
+    role.set_now_playing(StoredMusic(name="Track 5", duration=200, track_id="5"))
+
+    def types():
+        pushes = [e[1] for e in log if e[0] == "push"]
+        return [p[p.index("<type>") + 6:p.index("</type>")] for p in pushes]
+
+    assert "NOW_PLAYING_STORED_MUSIC" in types()
+    log.clear()
+    other = Stanza(f"<iq id='171' type='set' from='{PEER.jid}'><Connect xmlns='beocore.player.1'>"
+                   "<sourceId>linein</sourceId><connectionInfo>FPS://Beoplay-M3-90000010.local"
+                   "</connectionInfo></Connect></iq>")
+    assert role._handle(lis, other) is True
+    assert "NOW_PLAYING_STORED_MUSIC" not in types()           # the old track is not carried over
+    assert types().count("NOW_PLAYING_ENDED") == 1             # told once, then nothing
+    log.clear()
+    role.set_now_playing(NowPlaying(name="Line In"))
+    assert types() == []

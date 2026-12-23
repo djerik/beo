@@ -176,7 +176,10 @@ class MusicSystem:
             # marked: that repeat is the only word the disc's return may get.
             empty = st.empty_discs - ({si.disc} if si.disc is not None else set())
             key = (si.disc, si.track, si.state)
-            if key == self._last_key and si.is_echo and empty == st.empty_discs:
+            # Only an echo while the machine is on the discs already: back from
+            # another source, the same disc status is the news that it is.
+            if key == self._last_key and si.is_echo and empty == st.empty_discs \
+                    and st.source == si.source:
                 return                                  # the 0.1 s echo
             self._last_key = key
             new = replace(st, source=si.source, disc=si.disc,

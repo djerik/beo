@@ -573,7 +573,8 @@ class FpsSender:
             self.datagrams_sent += 1
             self._recent.append((self.sequence, datagram))
         except Exception as e:
-            log.warning("FPS: send failed (%s)", e)
+            if self._running:                   # stop() closes the socket under us
+                log.warning("FPS: send failed (%s)", e)
             return False
         self.sequence = (self.sequence + 1) & 0xFFFF
         if self.datagrams_sent == 1 and not self._marker_sent:
@@ -648,7 +649,8 @@ class FpsSender:
                 self.datagrams_sent += 1
                 self._recent.append((self.sequence, datagram))
             except Exception as e:
-                log.warning("FPS: send failed (%s)", e)
+                if self._running:               # stop() closes the socket under us
+                    log.warning("FPS: send failed (%s)", e)
                 return
             # Send cadence, measured HERE — not at arrival after WiFi. It is
             # the only way to separate our own unevenness from the network's.

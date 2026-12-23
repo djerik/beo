@@ -58,6 +58,7 @@ class Listener:
         self.play_t0: Optional[float] = None
         self.position = 0
         self.joined = False
+        self.shows_track = False                # it was last told a track
         self._progress_stop = threading.Event()
 
     @property
@@ -250,6 +251,10 @@ class SourceRole:
             log.warning("a listener asks for %s, which is not a source of ours; %s plays on",
                         key, exp.source.key)
             return None
+        # A track belongs to the disc it came from: the new source starts
+        # with nothing until the product says what it plays.
+        if isinstance(self.now_playing, StoredMusic):
+            self.now_playing = NowPlaying()
         with self._lock:
             self.experience = Experience(source, self.our_jid, now_playing=self.now_playing,
                                          listeners=list(exp.listeners))
@@ -626,11 +631,18 @@ class SourceRole:
                                                           state, listeners))
 
     def push_now_playing(self, lis: Listener) -> None:
-        """What is playing: a track for a disc, a station only for the radio."""
+        """What is playing: a track for a disc, a station only for the radio.
+        Any other source says nothing, unless the listener still shows a
+        track from before: then the track has ended, or it stays on screen."""
         exp = self.experience
-        if not isinstance(exp.now_playing, StoredMusic) and exp.source.key != "beoradio":
+        track = isinstance(exp.now_playing, StoredMusic)
+        if not track and exp.source.key != "beoradio":
+            if lis.shows_track:
+                lis.session.push(StatusBuilder.ended())
+                lis.shows_track = False
             return
         lis.session.push(StatusBuilder.now_playing(self.experience))
+        lis.shows_track = track
 
     def push_progress(self, lis: Listener, state: str = "play",
                       position: Optional[int] = None) -> None:
