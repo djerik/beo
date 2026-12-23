@@ -332,7 +332,7 @@ class Catalog:
 
     @staticmethod
     def _source_body(ident: ProductIdentity, exp: Experience) -> str:
-        """The playing source as GetContactInfo and Experiences describe it.
+        """The playing source as Experiences describes it.
 
         Whatever the source, this body says type CD, category 3 and the CD
         key: the one form a listener is known to join. The source's own type
@@ -357,23 +357,6 @@ class Catalog:
                 "<item><format>11</format><unit>0</unit>"
                 "<command>146</command></item>"
                 "</recommendedIrMapping>")
-
-    @classmethod
-    def get_contact_info_reply_xml(cls, ident: ProductIdentity, exp: Experience) -> str:
-        """The source session's reply to a peer's GetContactInfo (one source).
-
-        GetContactInfo is the ONLY way a product fetches another product's
-        source catalogue. The MAC here has no colons while the one in Attach
-        has; a listener takes both, and each is kept as it has seen it.
-        """
-        mac = ident.mac.replace(":", "").replace("-", "").upper()
-        return ("<GetContactInfo xmlns='beocore.product.1'>"
-                "<contactInfo>"
-                "<name>" + _x(ident.name) + "</name>"
-                "<macs><item>" + mac + "</item></macs>"
-                "<sources><item>" + cls._source_body(ident, exp) + "</item>"
-                "</sources>"
-                "</contactInfo></GetContactInfo>")
 
     @classmethod
     def experiences_xml(cls, ident: ProductIdentity, exp: Optional[Experience]) -> str:

@@ -62,6 +62,9 @@ the application share one version.
   names it as its leader, shows a BeoLink source named after it, and shows
   what it plays and whether it plays. The app treats a product as part of a
   group only from that.
+- **A product asking for our sources gets all of them while one plays.**
+  It was told only the source that played, and none of the product's roles,
+  where a product of B&O's own lists every source either way.
 - **A listener joining a disc that plays no longer restarts it.** The disc
   was chosen again, which could start it over, and the machine was switched
   off when the listener left.

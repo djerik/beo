@@ -437,6 +437,20 @@ def test_a_peer_that_asks_what_plays_is_told_the_machines_source_while_nobody_li
     assert role._handle(lis, ask) and "<list></list>" in log[-1][2]
 
 
+def test_a_peer_that_asks_for_our_card_gets_every_source_while_one_plays():
+    from beo.networklink.sources import Experience
+    log = []
+    role, session = make_role(log)
+    lis = Listener(PEER, session, Audio())
+    ask = Stanza(f"<iq id='4' type='get' from='{PEER.jid}'><GetContactInfo xmlns='beocore.product.1'/></iq>")
+    assert role._handle(lis, ask)
+    idle = log[-1][2]
+    role.experience_provider = lambda: Experience(SOURCES["linein"], IDENT.full_jid())
+    assert role._handle(lis, ask)
+    assert log[-1][2] == idle
+    assert "<roleCapability>" in idle and idle.count("<identifier>") > 1
+
+
 class BrokenFps(FakeFps):
     def start(self, source):
         raise OSError("no route to host")

@@ -555,15 +555,13 @@ class SourceRole:
         # GetContactInfo is the ONLY way a product fetches another product's
         # source catalogue. Without a branch here the asker got
         # feature-not-implemented, and its record of us said source: [].
+        # A product answers with every source and its roles whether it plays
+        # or not, the same card it attaches with.
         if "<GetContactInfo" in xml and typ in ("get", "set"):
             log.warning("<< GetContactInfo — someone asks for our catalogue")
-            exp = self.offered()
-            if exp is None:
-                session.result(st, "<GetContactInfo xmlns='beocore.product.1'>"
-                                   + self.catalog.contact_info_xml(self.ident)
-                                   + "</GetContactInfo>")
-            else:
-                session.result(st, Catalog.get_contact_info_reply_xml(self.ident, exp))
+            session.result(st, "<GetContactInfo xmlns='beocore.product.1'>"
+                               + self.catalog.contact_info_xml(self.ident)
+                               + "</GetContactInfo>")
             return True
 
         # OneWayJoin: the speaker asks every known device what it has to play.

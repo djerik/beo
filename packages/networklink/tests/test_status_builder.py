@@ -55,7 +55,6 @@ def library(key):
     out["teardown"] = "\n".join([
         StatusBuilder.experience_changed(IDENT, exp, "stop", [pinned.PEER_JID]),
         StatusBuilder.ended(), StatusBuilder.progress_stop(), StatusBuilder.source_empty()])
-    out["get_contact_info_reply"] = Catalog.get_contact_info_reply_xml(IDENT, exp)
     out["experiences_reply"] = Catalog.experiences_xml(IDENT, exp)
     feats = "".join(f"<feature var='{f}'/>" for f in DISCO_FEATURES)
     out["disco_reply"] = (f"<query xmlns='{DISCO}'><identity category='client' "
@@ -64,7 +63,7 @@ def library(key):
 
 
 NAMES = ["contact_info", "source_xml", "full_status", "now_playing_data", "source_body",
-         "opening", "progress_pause_7", "teardown", "get_contact_info_reply",
+         "opening", "progress_pause_7", "teardown",
          "experiences_reply", "disco_reply"]
 
 
