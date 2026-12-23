@@ -87,6 +87,29 @@ def test_a_product_asked_to_join_is_told_of_the_source_though_nothing_plays_yet(
     o._pending["a-listener"] = object()
     assert o._playing_now().source.key == "CD"
 
+def test_a_product_playing_along_that_turns_away_switches_the_machine_off(out, directory, monkeypatch):
+    """The products chosen to play along are the machine's sound: when the
+    last of them turns away by itself, the machine goes to standby. One the
+    product takes away itself, or one not chosen, leaves it on."""
+    from beo.networklink.discovery import Peer
+    offs = []
+    monkeypatch.setattr(facade, "go_standby", lambda: offs.append(1))
+    monkeypatch.setattr(facade, "listener_left", lambda jid: None)
+    monkeypatch.setattr(facade, "_power", dict(facade._power, value="on"))
+    monkeypatch.setattr(facade, "_play_on", [SPEAKER["jid"]])
+    monkeypatch.setattr(out.role, "listeners", lambda: [])
+    peer = Peer(jid=SPEAKER["jid"], ip="192.0.2.10", name="Synthetic Listener")
+
+    out._left(Peer(jid="another", ip="192.0.2.11"))
+    assert offs == []
+    out._removing.add(SPEAKER["jid"])
+    out._left(peer)
+    assert offs == []
+    out._removing.clear()
+    out._left(peer)
+    assert offs == [1]
+
+
 def test_listener_never_heard_is_refused(out):
     assert out.add(SPEAKER["jid"]) is False
     assert out.expanded == []

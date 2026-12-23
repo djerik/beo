@@ -163,7 +163,8 @@ class BeolinkIn:
         # What the product offers other products to borrow: the catalogue's
         # sources that the product can play to a listener, by the same rule
         # the source side plays by.
-        self.offered = [s for s in catalog.sources if SOURCES.get(s.key) is s]
+        self.offered = [s for s in catalog.sources
+                        if SOURCES.get(s.key) is not None and s.named(SOURCES[s.key].name) == SOURCES[s.key]]
         self.dial = [ip for ip in dial if ip]
         ip = own_ip()
         self.role = ListenerRole(ident, ip, catalog=catalog,

@@ -22,6 +22,8 @@ from beo.masterlink.roles.source_center import Metadata, N_MUSIC, N_RADIO, Sourc
 
 from beo.mozart import facade
 
+from .own_sources import ITEMS as OWN_ITEMS
+
 # How long a source selection may take before a standby from the machine is
 # its own again.
 SWITCH_SECONDS = 10.0
@@ -148,6 +150,8 @@ class MlBridge(facade.MlBackend):
                 continue
             if self.player.pending() or self.player.state.play_state == PlayState.STANDBY:
                 continue
+            if self.profile.source(facade._active.get("source") or self.profile.main.key) is None:
+                continue        # one of the product's own sources: its sound is not the machine's
             if skip > 0:
                 skip -= 1
                 continue

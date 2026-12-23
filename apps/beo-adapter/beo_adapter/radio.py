@@ -10,6 +10,7 @@ title other products show.
 """
 from __future__ import annotations
 
+import collections
 import json
 import logging
 import os
@@ -166,6 +167,8 @@ class RadioInput:
         self._stop = threading.Event()
         self._next: Optional[float] = None
         self.proc = None
+        self._said: "collections.deque[str]" = collections.deque(maxlen=4)
+        self._drain: Optional[threading.Thread] = None
 
     def start(self) -> "RadioInput":
         self._stop.clear()
@@ -180,21 +183,52 @@ class RadioInput:
             proc.kill()
 
     def _ffmpeg(self, source: str):
-        return self.popen(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
+        proc = self.popen(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
                            "-i", source, "-f", "s16le", "-ar", str(self.format.rate_hz),
                            "-ac", str(self.format.channels), "pipe:1"],
                           stdin=subprocess.PIPE if source == "pipe:0" else subprocess.DEVNULL,
-                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        # Its last words, kept as they come so that a chatty decoder never
+        # fills the pipe and stops: the only account of why it ended.
+        self._said = said = collections.deque(maxlen=4)
+        err = getattr(proc, "stderr", None)
+
+        def drain():
+            for line in iter(err.readline, b""):
+                said.append(line.decode("utf-8", "replace").strip())
+        self._drain = None
+        if err is not None:
+            self._drain = threading.Thread(target=drain, daemon=True, name="radio-ffmpeg")
+            self._drain.start()
+        return proc
+
+    def _ffmpeg_said(self) -> str:
+        """How the last ffmpeg ended, and what it said, for the log."""
+        proc = self.proc
+        if proc is None:
+            return ""
+        try:
+            code = proc.wait(timeout=1.0)
+        except Exception:      # noqa: BLE001
+            return "; ffmpeg still runs"
+        if self._drain is not None:
+            self._drain.join(timeout=0.5)
+        said = " | ".join(line for line in self._said if line)
+        return "; ffmpeg exited with %s%s" % (code, ": " + said if said else ", saying nothing")
 
     def _run(self) -> None:
         if not self.url:
             log.warning("radio: there is no station to play")
             return
         while not self._stop.is_set():
+            why: object = "the stream ran out"
             try:
                 self._play()
             except Exception as e:      # noqa: BLE001
-                log.warning("radio: %s ended: %s", self.url, e)
+                why = e
+            if self._stop.is_set():
+                return
+            log.warning("radio: %s ended: %s%s", self.url, why, self._ffmpeg_said())
             if self._stop.wait(self.RETRY_S):
                 return
 

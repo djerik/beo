@@ -404,6 +404,44 @@ def test_a_listener_that_left_and_connects_again_on_its_session_is_taken_on_afre
     assert log[-1][0] == "result" and "FullStatus" in log[-1][2]
 
 
+def test_a_listener_that_left_a_session_we_opened_is_taken_on_again_when_it_connects():
+    """A session we opened for an expand has no other handler: the listener's
+    Connect after it left goes to whoever takes listeners on, is answered
+    there, and the session is no longer one to reap."""
+    log = []
+    replies = {"50910": "<iq type='result'><FullStatus/></iq>",
+               "50911": "<GetVolume><volume>13</volume></GetVolume>",
+               "50912": "<GetVolumeMuted><muted>0</muted></GetVolumeMuted>",
+               "50913": "<range><minimum>0</minimum><maximum>90</maximum></range>"}
+    role, session = make_role(log, replies)
+    settled = threading.Event()
+    role.on_listener_joined = lambda p: settled.set()
+    first = role.adopt(PEER, session, Audio(), SOURCES["beoradio"])
+    assert role._handle(first, connect_stanza())
+    assert settled.wait(5)
+    bye = Stanza(f"<iq id='160' type='set' from='{PEER.jid}'><Disconnect xmlns='beocore.player.1'>"
+                 "<connectionId>1</connectionId></Disconnect></iq>")
+    assert role._handle(first, bye)
+    assert role._stale == [session]
+
+    taken = []
+
+    def again(s, st):
+        lis = role.adopt(PEER, s, Audio(), SOURCES["beoradio"])
+        taken.append(lis)
+        return role._handle(lis, st)
+
+    role.on_connect_again = again
+    log.clear()
+    assert role._handle(first, connect_stanza()) is True
+    assert len(taken) == 1 and taken[0] is not first and role.listeners() == [PEER]
+    assert any(e[0] == "result" and "connectionId" in e[2] for e in log)
+    assert role._stale == []
+
+    role.on_connect_again = lambda s, st: False
+    assert role._handle(first, connect_stanza()) is False
+
+
 def test_a_key_sent_through_the_tunnel_reaches_the_owner_and_its_release_does_not():
     import base64
     log = []

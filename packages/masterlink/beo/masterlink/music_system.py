@@ -64,6 +64,9 @@ class OpKind(enum.Enum):
 REPLACE_SAME_KIND = {OpKind.SELECT_DISC, OpKind.GOTO_TRACK, OpKind.SELECT_SOURCE, OpKind.PLAY,
                      OpKind.PAUSE}
 CLEAR_QUEUE = {OpKind.STOP, OpKind.STANDBY}
+# How long a disc may take to start by itself after the source key, before
+# PLAY is pressed for it. From standby it starts within a second.
+DISC_START_S = 3.0
 
 
 @dataclass(frozen=True)
@@ -120,6 +123,7 @@ class MusicSystem:
         self.last_nak: Optional[bytes] = None
         self._display_buf = ""
         self._last_key = None
+        self._last_status: Optional[StatusInfo] = None
         self._q: Deque[Operation] = collections.deque()
         self._cv = threading.Condition()
         self._stop = threading.Event()
@@ -163,7 +167,13 @@ class MusicSystem:
             self._set(replace(self.state, clock=clk))
 
     def _apply_status(self, si: StatusInfo) -> None:
+        self._last_status = si
         st = self.state
+        if st.play_state == PlayState.STANDBY and si.is_echo and not si.media_loaded:
+            # A switched-off machine repeats its last source without the media
+            # flag and with no change bits: it stays off. Its state byte reads
+            # as playing, so taking it would switch the product on again.
+            return
         if si.source == SRC_CD:
             if si.state == PlayState.NO_MEDIA:
                 # An empty tray: remember it, do not move the disc pointer (ml_to_adapter).
@@ -329,7 +339,30 @@ class MusicSystem:
                 source.key, self.source_timeout_s,
                 "?" if self.state.source is None else "%02x" % self.state.source))
         time.sleep(0.05)
+        if source.code == self.profile.main.code and self.profile.discs is not None:
+            self._start_discs(source)
         return self.state
+
+    def _start_discs(self, source: Source) -> None:
+        """Brought back to its discs from another source, the machine names
+        the disc and leaves it standing: no media flag, the track unknown, and
+        nothing on its digital output. From standby it starts the disc by
+        itself. So the disc is given a moment to start, and then PLAY."""
+        def running(si: Optional[StatusInfo]) -> bool:
+            return si is not None and si.source == source.code and si.media_loaded
+        if running(self._last_status):
+            return
+        with self.bus.expect(lambda tg: running(decode_status_info(tg))) as w:
+            if running(self._last_status) or w.result(DISC_START_S) is not None:
+                return
+        if self._abort_current.is_set():
+            return
+        log.info("select_source(%s): the disc stands still, pressing PLAY", source.key)
+        try:
+            self._press_and_confirm(Beo4.PLAY, lambda s: s.media_loaded, self.press_timeout_s,
+                                    "play after the source key")
+        except OperationFailed as e:
+            log.warning("%s", e)
 
     def _standby(self) -> MusicSystemState:
         """Switch the machine off with a RELEASE that names no source. Its answer

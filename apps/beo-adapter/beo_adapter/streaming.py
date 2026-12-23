@@ -201,6 +201,7 @@ class BeolinkOut:
                                on_listener_joined=self._joined,
                                on_listener_left=self._left,
                                experience_provider=self._playing_now,
+                               on_connect_again=self.accept,
                                on_source_asked=lambda src: self._bring_machine(src.key),
                                on_key=facade.listener_key)
         self._lock = threading.Lock()
@@ -208,6 +209,8 @@ class BeolinkOut:
         # Whether the machine was switched on for a borrower, and so is ours
         # to switch off when the last listener has gone.
         self._machine_is_ours = False
+        # The listeners being taken away by us, whose leaving is not theirs.
+        self._removing: set = set()
         # What the listeners are told is playing. Without this the
         # listeners get an empty now-playing item.
         self.role.now_playing = self._now_playing()
@@ -428,14 +431,19 @@ class BeolinkOut:
         facade.listener_left(peer.jid)
         # A machine switched on for a borrower is switched off again when the
         # last listener has gone, as a machine on a bus is when its link room
-        # goes to standby. One switched on by the app or at the machine stays.
+        # goes to standby. So is one whose sound a product chosen to play
+        # along was, when that product turns away by itself. Otherwise one
+        # switched on by the app or at the machine stays.
         with self._lock:
-            switch_off = self._machine_is_ours and not self.role.listeners()
+            removed = peer.jid in self._removing
+            along = peer.jid in facade.play_on() and not removed and facade._power["value"] == "on"
+            switch_off = (self._machine_is_ours or along) and not self.role.listeners()
             if switch_off:
                 self._machine_is_ours = False
         if switch_off:
             from beo.mozart import facade
-            log.warning("the last borrower has gone; the machine is switched off")
+            log.warning("the last %s has gone; the machine is switched off",
+                        "product playing along" if along else "borrower")
             facade.go_standby()
 
     def remove(self, listener_jid: str) -> bool:
@@ -443,7 +451,13 @@ class BeolinkOut:
         if peer_d is None:
             return False
         peer = Peer(jid=listener_jid, ip=peer_d["ipAddress"], name=peer_d.get("friendlyName", ""))
-        ok = self.role.unexpand(peer)
+        with self._lock:
+            self._removing.add(listener_jid)
+        try:
+            ok = self.role.unexpand(peer)
+        finally:
+            with self._lock:
+                self._removing.discard(listener_jid)
         if self.capture:
             self.capture.unsubscribe(listener_jid)
         return ok

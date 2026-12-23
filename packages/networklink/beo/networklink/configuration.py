@@ -188,6 +188,12 @@ def entry_differs(document: str, jid: str, entry_xml: str) -> bool:
     return leaves(own_entry(document, jid)) != leaves(entry_xml)
 
 
+def _changed_leaves(these: Dict[str, str], others: Dict[str, str]) -> str:
+    """The leaves of one entry the other does not have as they are, for the log."""
+    out = ["%s=%s" % (p, v) for p, v in sorted(these.items()) if others.get(p) != v]
+    return "; ".join(out) or "nothing"
+
+
 def deleted_revision(document: str, jid: str) -> Optional[int]:
     """The revision at which the document deleted this jid's entry, or None."""
     deleted = document.partition("<deleted>")[2]
@@ -369,8 +375,10 @@ def ensure_enrolled(ident: ProductIdentity, entry_xml: str, *,
         log.warning("%s was deleted from the configuration held by %s at revision %d; sending its "
                     "entry at revision %d", jid, leader_jid, gone, revision)
     elif present:
+        stored, written = leaves(own_entry(document, jid)), leaves(entry_xml)
         log.warning("%s is in the configuration held by %s but not as written now; sending its "
-                    "entry again", jid, leader_jid)
+                    "entry again. Only stored: %s. Only written: %s", jid, leader_jid,
+                    _changed_leaves(stored, written), _changed_leaves(written, stored))
     else:
         log.warning("%s is not in the configuration held by %s; sending its entry", jid, leader_jid)
     reply = ask(ident, ip, leader_jid, insert_request(entry_xml, revision),

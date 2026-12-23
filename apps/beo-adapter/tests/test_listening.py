@@ -406,6 +406,10 @@ def test_the_entry_offers_the_sources_the_product_can_play_to_a_listener():
     assert [s.key for s in b.offered] == ["CD", "RADIO"]
     plain = BeolinkIn(IDENT, Catalog(STANDARD_SOURCES), machine=None)
     assert [s.key for s in plain.offered] == ["linein", "beoradio"]
+    # A source under the owner's name is still one a listener can play.
+    named = BeolinkIn(IDENT, Catalog([SOURCES["CD"], SOURCES["beoradio"].named("Internet radio")]),
+                      machine=None)
+    assert [(s.key, s.name) for s in named.offered] == [("CD", "CD"), ("beoradio", "Internet radio")]
 
 
 def test_an_entry_gone_while_running_is_enrolled_again_only_when_enrolling_is_ours():

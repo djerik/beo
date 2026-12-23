@@ -237,6 +237,14 @@ class OwnSources:
         self.stop()
         self.inner.select_disc(n)
 
+    def request_audio(self):
+        """An own source is played from the product, so the machine is not
+        asked for sound on the bus: that request wakes it on its discs, and
+        the discs then take over from the own source."""
+        if self.active is not None:
+            return True
+        return self.inner.request_audio()
+
     def press(self, key):
         if self.active is None:
             return self.inner.press(key)

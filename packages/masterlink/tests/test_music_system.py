@@ -4,6 +4,7 @@ import time
 from dataclasses import replace
 
 from beo.masterlink.codec import Beo4, PlayState, Telegram, checksum, decode_beo4, PL_RELEASE
+from beo.masterlink import music_system
 from beo.masterlink.music_system import MusicSystem, OperationFailed
 from beo.masterlink.profiles import BS9000, MusicSystemProfile, Source
 
@@ -12,8 +13,9 @@ from bus_support import wait_until
 STATUS = bytearray.fromhex("83c10114008d008715048d0100000008010100ffff0201ffffffffffffffff1700")
 
 
-def status(disc: int, track, state: int, mask: int) -> Telegram:
+def status(disc: int, track, state: int, mask: int, media: bool = True) -> Telegram:
     raw = bytearray(STATUS)
+    raw[11] = 0x09 if media else 0x01
     raw[15] = mask
     raw[17] = disc
     raw[19] = 0xFF if track is None else track
@@ -41,7 +43,7 @@ class Machine:
         if sent.payload_type == PL_RELEASE and sent.dst_source == 0x00:
             # off, answered with the playing state byte, no change bits and no media flag
             self.state = 0x06
-            return [status(self.disc, self.track, 0x02, 0x00)]
+            return [status(self.disc, self.track, 0x02, 0x00, media=False)]
         k = decode_beo4(sent)
         if not k:
             return []
@@ -290,3 +292,51 @@ def test_back_on_the_discs_from_another_source_with_the_same_status(fake_bus):
     assert wait_until(lambda: p.state.source == 0x6F)
     tr.inject(status(1, None, 0x02, 0x00))      # the status from before, no change bits
     assert wait_until(lambda: p.state.source == 0x8D)
+
+
+def test_a_switched_off_machine_repeating_its_source_stays_off(fake_bus):
+    p, m, tr = make(fake_bus)
+    assert p.standby().result(timeout=2).play_state == PlayState.STANDBY
+    tr.inject(status(1, None, 0x02, 0x00, media=False))     # reads as playing, no change bits
+    time.sleep(0.1)
+    assert p.state.play_state == PlayState.STANDBY
+    tr.inject(status(1, 1, 0x02, 0x08))                     # the disc runs: the machine is on
+    assert wait_until(lambda: p.state.is_playing)
+
+
+def cd_from_radio(tr, starts_by_itself: bool):
+    """A 9000 on the radio: the CD key brings it to the disc, which starts by
+    itself, a moment later, only when asked to; PLAY starts it."""
+    def answer(sent):
+        k = decode_beo4(sent)
+        if not k:
+            return []
+        if k[0] == Beo4.CD:
+            if starts_by_itself:
+                tr.inject(status(1, 1, 0x02, 0x08), delay=0.1)
+            return [status(1, None, 0x02, 0x08, media=False)]
+        if k[0] == Beo4.PLAY:
+            return [status(1, 1, 0x02, 0x08)]
+        return []
+    return answer
+
+
+def test_back_on_the_discs_a_standing_disc_is_started(fake_bus, monkeypatch):
+    monkeypatch.setattr(music_system, "DISC_START_S", 0.1)
+    bus, tr = fake_bus
+    tr.responder = cd_from_radio(tr, starts_by_itself=False)
+    p = MusicSystem(bus, quick(), press_timeout_s=1.0)
+    p.start()
+    p.select_source(BS9000.main).result(timeout=3)
+    assert keys_sent(tr) == [Beo4.CD, Beo4.PLAY]
+    assert p.state.track == 1
+
+
+def test_a_disc_that_starts_by_itself_is_left_to_it(fake_bus, monkeypatch):
+    monkeypatch.setattr(music_system, "DISC_START_S", 0.3)
+    bus, tr = fake_bus
+    tr.responder = cd_from_radio(tr, starts_by_itself=True)
+    p = MusicSystem(bus, quick(), press_timeout_s=1.0)
+    p.start()
+    p.select_source(BS9000.main).result(timeout=3)
+    assert keys_sent(tr) == [Beo4.CD]

@@ -89,6 +89,7 @@ class SourceRole:
                  on_source_asked: Optional[Callable[[SourceDescriptor], None]] = None,
                  on_key: Optional[Callable[[int], None]] = None,
                  experience_provider: Optional[Callable[[], Optional[Experience]]] = None,
+                 on_connect_again: Optional[Callable[[Session, Stanza], bool]] = None,
                  goodbye_wait: float = 3.0):
         self.ident = ident
         # How long unexpand() keeps the session open for the listener's own
@@ -123,6 +124,10 @@ class SourceRole:
         # What plays with no listener yet: a product asked what it has to
         # join answers with the source its machine is on, not with nothing.
         self.experience_provider = experience_provider
+        # Asked to take on a listener that left and connects again on the
+        # session it kept open, as a borrower's own Connect is: a session we
+        # opened has nobody else to answer it. True when it was taken on.
+        self.on_connect_again = on_connect_again
         self.experience: Optional[Experience] = None
         self._listeners: Dict[str, Listener] = {}
         self._stale: List[Session] = []
@@ -448,7 +453,12 @@ class SourceRole:
             with self._lock:
                 gone = lis.disconnected.is_set() and self._listeners.get(lis.jid) is not lis
             if gone:
-                return False
+                if self.on_connect_again is None or not self.on_connect_again(session, st):
+                    return False
+                with self._lock:
+                    if session in self._stale:
+                        self._stale.remove(session)
+                return True
             info = st.tag("connectionInfo") or ""
             host = info.replace("FPS://", "").strip()
             log.warning("<< the listener's own Connect, verbatim:\n%s", xml[:2000])
