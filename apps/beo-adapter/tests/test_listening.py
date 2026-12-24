@@ -469,3 +469,17 @@ def test_a_machine_asking_while_we_listen_is_given_the_stream_once(playback):
     played = len(Playback.made)
     b._machine_asks("N.MUSIC")
     assert len(Playback.made) == played
+
+
+def test_a_refused_entry_is_not_sent_again_every_minute(monkeypatch):
+    """The leader refuses the same entry every time: it is sent once, and
+    again only at the next start."""
+    from beo.networklink import configuration
+    from beo_adapter import listening
+    calls = []
+    monkeypatch.setattr(configuration, "ensure_enrolled",
+                        lambda ident, entry: calls.append(1) or configuration.REFUSED)
+    monkeypatch.setattr(listening, "ENROL_RETRY_S", 0.01)
+    b = BeolinkIn(IDENT, Catalog(STANDARD_SOURCES), machine=None)
+    b._enrol_loop("<entry/>")
+    assert calls == [1]

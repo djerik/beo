@@ -1741,7 +1741,8 @@ def request_ml_audio():
         return False
     try:
         _ml.request_audio()
-        log.warning("ML:   link-room request sent (%s)", _active["source"] or "the discs")
+        # The backend decides how: a source of the product's own asks nobody.
+        log.warning("ML:   sound asked for (%s)", _active["source"] or "the discs")
         return True
     except Exception as e:
         log.warning("ML:   the link-room request failed (%s)", e)

@@ -591,13 +591,31 @@ def _tail(path: str, lines: int) -> str:
 
 
 # ---------------------------------------------------------------- support
-def journal(lines: int = 200) -> str:
+def journal(lines: int = 200, since: Optional[str] = None) -> str:
+    """The service's log: its last lines, or everything since a moment."""
+    argv = ["journalctl", "-u", SERVICE, "--no-pager", "-o", "short-iso"]
+    argv += ["--since", since] if since else ["-n", str(lines)]
     try:
-        return subprocess.run(["journalctl", "-u", SERVICE, "-n", str(lines), "--no-pager",
-                               "-o", "short-iso"], capture_output=True, text=True,
-                              timeout=20).stdout
+        return subprocess.run(argv, capture_output=True, text=True, timeout=60).stdout
     except (OSError, subprocess.SubprocessError) as e:
         return "the log could not be read: %s\n" % e
+
+
+# What the support file covers: a day, so that what happened overnight is in
+# it, without what is asked every few seconds, and never more than this many
+# lines, the last ones.
+SUPPORT_SINCE = "24 hours ago"
+SUPPORT_LINES = 40000
+ROUTINE_LINE = re.compile(r"GET  /(Ping|BeoNotify/Notifications|api/v1/beolink/(listeners|peers)|"
+                          r"web/peer|web/sources)\b|notification stream (opened|closed)")
+
+
+def support_log(since: str = SUPPORT_SINCE, most: int = SUPPORT_LINES) -> str:
+    text = journal(since=since)
+    kept = [line for line in text.splitlines(True) if not ROUTINE_LINE.search(line)]
+    if len(kept) > most:
+        kept = ["(the first %d lines of the day are left out)\n" % (len(kept) - most)] + kept[-most:]
+    return "".join(kept)
 
 
 def shown_settings(env: Optional[Dict[str, str]] = None) -> Dict[str, str]:
@@ -606,13 +624,13 @@ def shown_settings(env: Optional[Dict[str, str]] = None) -> Dict[str, str]:
     return {k: ("(set)" if SECRET.search(k) and v else v) for k, v in env.items()}
 
 
-def support_file(diagnostics: dict, lines: int = 3000) -> str:
+def support_file(diagnostics: dict) -> str:
     import json
     return ("Support file, %s\n\n== diagnostics\n%s\n\n== settings\n%s\n\n== log\n%s"
             % (time.strftime("%Y-%m-%d %H:%M:%S"), json.dumps(diagnostics, indent=1),
-               "\n".join("%s=%s" % kv for kv in shown_settings().items()), journal(lines)))
+               "\n".join("%s=%s" % kv for kv in shown_settings().items()), support_log()))
 
 
 __all__ = ["version", "read_env", "write_env", "settings", "changes_for", "Restarter", "update_state",
-           "fetch_versions", "start_update", "journal", "support_file", "shown_settings",
+           "fetch_versions", "start_update", "journal", "support_file", "support_log", "shown_settings",
            "sound_cards"]

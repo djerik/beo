@@ -100,6 +100,15 @@ def _save_name(name: str) -> bool:
     return True
 
 
+def offered_sources(machine, own_set) -> tuple:
+    """What the other products are offered: the machine's sources, or a
+    networked product's own, with the product's own under their names."""
+    from . import own_sources
+    from .machines import sources_for
+    mine = {d.key: d for d in own_sources.descriptors(own_set)}
+    return tuple(mine.pop(s.key, s) for s in sources_for(machine)) + tuple(mine.values())
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(add_help=True)
     ap.add_argument("--machine", default=_default_machine(),
@@ -429,8 +438,7 @@ def main(argv=None) -> int:
 
     # What the other products are offered: the machine's sources, or a
     # networked product's own, with the product's own under their names.
-    mine = {d.key: d for d in own_sources.descriptors(own_set)}
-    offered = tuple(mine.pop(s.key, s) for s in sources_for(machine)) + tuple(mine.values())
+    offered = offered_sources(machine, own_set)
 
     def beolink_out(*args, **kw):
         out = BeolinkOut(*args, sources=offered, **kw)

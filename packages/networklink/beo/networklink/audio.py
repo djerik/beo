@@ -284,6 +284,10 @@ class Fanout:
     last listener leaves whoever else is still reading along.
     """
 
+    # How far the blocks may fall behind their place on the timeline before
+    # the timeline moves on to now.
+    MAX_BEHIND_NS = 300_000_000
+
     def __init__(self, source, *, depth: int = 64, paced: bool = True):
         self.source = source
         self.format: AudioFormat = source.format
@@ -327,8 +331,21 @@ class Fanout:
         with self._lock:
             if run is not None and (run.is_set() or run is not self._stop):
                 return
+            now = time.monotonic_ns()
             if self.origin_ns is None:
-                self.origin_ns = time.monotonic_ns()
+                self.origin_ns = now
+            else:
+                # A source that gave nothing for a while, as a station being
+                # opened or a capture started again: the blocks after it are
+                # placed where they are now, not where the count would put
+                # them. Counted on, every later block would be stamped that
+                # far in the past, and a listener drops what is late.
+                interval = self.format.interval_ns
+                behind = now - (self.origin_ns + self.blocks * interval)
+                if behind > self.MAX_BEHIND_NS:
+                    log.info("Fanout: the source gave nothing for %.1f s; the timeline moves on",
+                             behind / 1e9)
+                    self.blocks += behind // interval
             item = (self.blocks, buf)
             self.blocks += 1
             qs = list(self.subs.items()) + list(self.taps.items())

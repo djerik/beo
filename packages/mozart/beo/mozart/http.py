@@ -12,6 +12,11 @@ from .beozone import (BEOZONE_SPEAKER, BEOZONE_STREAM, LEGACY_ROUTES, NOTIFY_KEE
                       activate_zone_source, notify_line)
 from .static import GET_ROUTES
 
+# What the app, other products and the product's page ask for every few
+# seconds: logged only at DEBUG, or it buries everything else in the log.
+ROUTINE = ("/Ping", "/BeoNotify/Notifications", "/api/v1/beolink/listeners",
+           "/api/v1/beolink/peers", "/web/peer", "/web/sources")
+
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -49,7 +54,8 @@ class Handler(BaseHTTPRequestHandler):
         qs = urllib.parse.parse_qs(parsed.query)
         # Who is asking matters as much as what they ask for: it decides
         # whether a 404 hits the app, another product, or nobody.
-        facade.log.info("GET  %-46s <- %s", self.path, self.client_address[0])
+        (facade.log.debug if path.startswith(ROUTINE) else facade.log.info)(
+            "GET  %-46s <- %s", self.path, self.client_address[0])
 
         for prefix, handler in facade._served.items():
             if path == prefix or path.startswith(prefix + "/"):
@@ -58,7 +64,7 @@ class Handler(BaseHTTPRequestHandler):
         # The long notification stream: line-delimited JSON, connection held
         # open, every line beginning with '{' (docs/app-protocol.md §10).
         if path == "/BeoNotify/Notifications":
-            facade.log.info("     -> notification stream opened")
+            facade.log.debug("     -> notification stream opened")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Connection", "keep-alive")
@@ -79,7 +85,7 @@ class Handler(BaseHTTPRequestHandler):
                         self.wfile.write(b"\r\n")
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError, OSError):
-                facade.log.info("     -> notification stream closed")
+                facade.log.debug("     -> notification stream closed")
             finally:
                 facade.beonotify.close(q)
             return

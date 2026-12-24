@@ -340,6 +340,12 @@ class BeolinkIn:
                 log.warning("our entry in the network's configuration was sent again as written "
                             "now; a product linked to us may need linking again")
                 return
+            if result == configuration.REFUSED:
+                # The same entry is refused again: not written once a minute
+                # into every product's configuration, only at the next start.
+                log.error("the network's configuration refused our entry; not sent again "
+                          "until the service starts again")
+                return
             log.warning("not yet in the network's configuration (%s); trying again in %.0f s",
                         result, ENROL_RETRY_S)
             if self._stop.wait(ENROL_RETRY_S):

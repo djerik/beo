@@ -299,3 +299,26 @@ def test_a_block_that_comes_late_is_played_in_its_place():
     for t in (1, 2, 4, 5, 3):
         p.write(SimpleNamespace(device_ns=t, pcm=bytes([t])))
     assert [p.q.get_nowait()[2] for _ in range(5)] == [b"\x01", b"\x02", b"\x03", b"\x04", b"\x05"]
+
+
+def test_a_source_that_gave_nothing_for_a_while_does_not_leave_the_timeline_behind(monkeypatch):
+    """A station being opened gives nothing for seconds. The blocks after it
+    are placed at now on the timeline, or every one of them would be late."""
+    import queue
+    from beo.networklink import audio
+    clock = [10_000_000_000]
+    monkeypatch.setattr(audio.time, "monotonic_ns", lambda: clock[0])
+    fo = Fanout(Counting(), depth=100, paced=False)
+    q = fo.subs.setdefault("a", queue.Queue(maxsize=100))
+    interval = FORMAT_44100.interval_ns
+    for _ in range(10):
+        fo._distribute(b"x")
+        clock[0] += interval
+    clock[0] += 2_000_000_000                           # two seconds of nothing
+    fo._distribute(b"y")
+    n = [q.get_nowait()[0] for _ in range(11)][-1]
+    assert abs(fo.origin_ns + n * interval - clock[0]) < interval
+    # a block a little late, as a capture's are, keeps its place
+    clock[0] += interval + 100_000_000
+    fo._distribute(b"z")
+    assert q.get_nowait()[0] == n + 1

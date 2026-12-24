@@ -79,15 +79,16 @@ def _schemes(values: Sequence[str]) -> str:
     return item("Schemes#1", many("Scheme#1", values)) if values else empty()
 
 
-def source_entry(src: SourceDescriptor, ident: ProductIdentity, index: int) -> str:
-    """One source, under the slot a listener knows it by."""
+def source_entry(src: SourceDescriptor, ident: ProductIdentity, index: int,
+                 slot: Optional[str] = None) -> str:
+    """One source, under the slot a listener knows it by, or under ``slot``."""
     codes = "".join(
         item("IrCode#1" if i == 0 else "IrCode#1_%d" % i,
              item("Format#1", data=m.format), item("Unit#1", data=m.unit),
              item("Command#1", data=m.command))
         for i, m in enumerate(src.keys))
     return item(
-        src.beocore_identifier,
+        slot or src.beocore_identifier,
         item("Name#1", data=src.name),
         item("SourceType#1", item("Type#1", data=src.source_type)),
         item("Category#1", data=src.category),
@@ -106,6 +107,20 @@ def source_entry(src: SourceDescriptor, ident: ProductIdentity, index: int) -> s
         item("ProductName#1", data=ident.name))
 
 
+def _slots(sources: Iterable[SourceDescriptor]) -> List[Tuple[SourceDescriptor, str]]:
+    """Each source with the item it is written under. A product's own source
+    whose slot a source of the machine already has, as B&O Radio's RADIO
+    beside the machine's RADIO, goes under its key: two items of one name
+    are one node to the leader, which refuses the whole entry when the two
+    differ in form."""
+    out, used = [], set()
+    for s in sources:
+        slot = s.beocore_identifier if s.beocore_identifier not in used else s.key
+        used.add(slot)
+        out.append((s, slot))
+    return out
+
+
 def device_entry(ident: ProductIdentity, sources: Iterable[SourceDescriptor], *,
                  wireless: bool = True, render_delay_ms: int = RENDER_DELAY_MS) -> str:
     """A product's whole entry, in the order a product writes its own."""
@@ -113,7 +128,8 @@ def device_entry(ident: ProductIdentity, sources: Iterable[SourceDescriptor], *,
         ident.full_jid(),
         item("Name#1", data=ident.name),
         item("Macs#1", item("Mac#1", data=ident.mac.upper())),
-        item("Sources#1", *(source_entry(s, ident, i) for i, s in enumerate(sources))),
+        item("Sources#1", *(source_entry(s, ident, i, slot)
+                            for i, (s, slot) in enumerate(_slots(sources)))),
         item("ConnectionType#1", data="WIRELESS" if wireless else "WIRED"),
         item("RenderDelayMs#1", data=render_delay_ms),
         item("Render#1",
@@ -183,9 +199,12 @@ def leaves(entry_xml: str) -> dict:
 
 def entry_differs(document: str, jid: str, entry_xml: str) -> bool:
     """Whether our entry in the document says something else than the one we
-    write now: a source renamed, a jid in another form. The leader stamps
-    revisions into what it stores; those do not count."""
-    return leaves(own_entry(document, jid)) != leaves(entry_xml)
+    write now: a source renamed, a jid in another form. Only what we write
+    counts. The leader stamps revisions into what it stores and adds fields
+    of its own, and an insert never takes away what an earlier one wrote, so
+    the stored entry always has more; sending it again changes none of that."""
+    stored = leaves(own_entry(document, jid))
+    return any(stored.get(path) != value for path, value in leaves(entry_xml).items())
 
 
 def _changed_leaves(these: Dict[str, str], others: Dict[str, str]) -> str:

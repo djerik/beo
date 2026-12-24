@@ -130,9 +130,24 @@ def test_the_support_file_leaves_out_keys_and_passwords(tmp_path, monkeypatch):
     monkeypatch.setattr(admin, "ENV_FILE", str(env_file(tmp_path)))
     shown = admin.shown_settings(admin.read_env(admin.ENV_FILE))
     assert shown["BEO_ACOUSTID_KEY"] == "(set)" and shown["BEO_NAME"] == "Living Room"
-    monkeypatch.setattr(admin, "journal", lambda lines=0: "a log line\n")
+    monkeypatch.setattr(admin, "journal", lambda lines=0, since=None: "a log line\n")
     text = admin.support_file({"version": "v0.2.0"})
     assert "abc123" not in text and '"version": "v0.2.0"' in text and text.endswith("a log line\n")
+
+
+def test_the_support_file_covers_a_day_without_what_is_asked_every_few_seconds(monkeypatch):
+    asked = []
+    day = ("x I beo.mozart.facade GET  /Ping                <- 192.0.2.5\n"
+           "x I beo.mozart.facade      -> notification stream opened\n"
+           "x I beo.mozart.facade GET  /web/peer/a             <- 192.0.2.5\n"
+           "x I beo.mozart.facade POST /api/v1/state/standby  <- 192.0.2.5\n"
+           "x W beo-adapter.own Internet radio plays\n")
+    monkeypatch.setattr(admin, "journal", lambda lines=0, since=None: asked.append(since) or day)
+    assert admin.support_log() == ("x I beo.mozart.facade POST /api/v1/state/standby  <- 192.0.2.5\n"
+                                   "x W beo-adapter.own Internet radio plays\n")
+    assert asked == [admin.SUPPORT_SINCE]
+    cut = admin.support_log(most=1)
+    assert cut.startswith("(the first 1 lines") and cut.endswith("Internet radio plays\n")
 
 
 def test_an_update_runs_outside_the_service_as_the_clones_owner(tmp_path, monkeypatch):

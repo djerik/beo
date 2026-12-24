@@ -289,3 +289,29 @@ def test_looking_for_the_leader_leaves_no_browser_behind(monkeypatch):
                         types.SimpleNamespace(ServiceBrowser=Browser, Zeroconf=Zeroconf))
     assert configuration.find_leader(seconds=0) is None
     assert [b.cancelled for b in made] == [True] and Zeroconf.closed
+
+
+def test_an_own_source_beside_the_machine_s_source_of_the_same_slot_has_an_item_of_its_own():
+    """Two items of one name are one node to the leader: B&O Radio beside the
+    machine's RADIO goes under its key, and is still known by its key."""
+    e = configuration.device_entry(IDENT, [SOURCES["CD"], SOURCES["RADIO"],
+                                           SOURCES["beoradio"].named("Internet radio")])
+    assert e.count('<item name="RADIO">') == 1
+    assert '<item name="beoradio"><item name="Name#1"><data>Internet radio</data>' in e
+    assert '<item name="Source#1"><data>beoradio</data>' in e
+    alone = configuration.device_entry(IDENT, [SOURCES["beoradio"]])
+    assert '<item name="RADIO">' in alone and '<item name="beoradio">' not in alone
+
+
+def test_what_the_leader_added_or_an_earlier_entry_left_does_not_make_ours_differ():
+    """The stored entry always has more than we write: fields of the leader's
+    own and sources an earlier entry offered. Sending ours again changes
+    neither, so neither counts; a field of ours that changed does."""
+    ours = configuration.device_entry(IDENT, [SOURCES["CD"]])
+    earlier = configuration.device_entry(IDENT, [SOURCES["CD"], SOURCES["TV"]])
+    more = earlier.replace('<item name="Name#1">',
+                           '<item name="NetworkId#1"><data>7</data></item><item name="Name#1">', 1)
+    doc = "<config>%s</config><deleted></deleted>" % configuration.item("Devices#1", stamped(more))
+    assert not configuration.entry_differs(doc, pinned.OUR_JID, ours)
+    renamed = configuration.device_entry(IDENT, [SOURCES["CD"].named("Discs")])
+    assert configuration.entry_differs(doc, pinned.OUR_JID, renamed)
