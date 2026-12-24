@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import signal
 import subprocess
 import threading
 import time
@@ -590,6 +591,50 @@ def _tail(path: str, lines: int) -> str:
         return ""
 
 
+# ---------------------------------------------------------------- tools
+# The programs the product's sound goes through. One that is missing, or
+# broken on the system so that it dies at once, is silence with no other
+# trace: each is run once at the start and what came of it is kept.
+TOOLS = {"ffmpeg": ["ffmpeg", "-version"], "arecord": ["arecord", "--version"],
+         "aplay": ["aplay", "--version"]}
+_tools: Dict[str, str] = {}
+
+
+def check_tools(run=subprocess.run) -> Dict[str, str]:
+    """Each tool: "ok: <its first line>", "missing", or "failed: <why>"."""
+    out = {}
+    for name, argv in TOOLS.items():
+        try:
+            r = run(argv, capture_output=True, text=True, timeout=10)
+        except FileNotFoundError:
+            out[name] = "missing"
+            continue
+        except (OSError, subprocess.SubprocessError) as e:
+            out[name] = "failed: %s" % e
+            continue
+        said = ((r.stdout or "") + (r.stderr or "")).strip().splitlines()
+        if r.returncode == 0:
+            out[name] = "ok: " + (said[0] if said else "")
+        elif r.returncode < 0:
+            try:
+                why = signal.Signals(-r.returncode).name
+            except ValueError:
+                why = "signal %d" % -r.returncode
+            out[name] = "failed: killed by %s" % why
+        else:
+            out[name] = "failed: exit %d%s" % (r.returncode, ": " + said[-1] if said else "")
+    _tools.clear()
+    _tools.update(out)
+    for name, result in out.items():
+        (log.info if result.startswith("ok") else log.error)("tool %s: %s", name, result)
+    return out
+
+
+def tools() -> Dict[str, str]:
+    """What the start found, for the diagnostics."""
+    return dict(_tools)
+
+
 # ---------------------------------------------------------------- support
 def journal(lines: int = 200, since: Optional[str] = None) -> str:
     """The service's log: its last lines, or everything since a moment."""
@@ -632,5 +677,5 @@ def support_file(diagnostics: dict) -> str:
 
 
 __all__ = ["version", "read_env", "write_env", "settings", "changes_for", "Restarter", "update_state",
-           "fetch_versions", "start_update", "journal", "support_file", "support_log", "shown_settings",
+           "fetch_versions", "start_update", "check_tools", "tools", "journal", "support_file", "support_log", "shown_settings",
            "sound_cards"]

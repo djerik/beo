@@ -324,8 +324,11 @@ def main(argv=None) -> int:
     facade.ZONE_SOURCES = chosen(dict(os.environ), "BEO_ZONE_SOURCES", ZONE_SOURCES)
     facade.DISC_LABEL = chosen(dict(os.environ), "BEO_DISC_LABEL", DISC_LABELS)
     facade.SOURCE_NAMES = dict(machine.names) if machine is not None else {}
-    from .admin import version
+    import threading
+    from .admin import check_tools, version
     log.info("version: %s", version())
+    # In a thread of its own: a tool that hangs must not hold up the start.
+    threading.Thread(target=check_tools, name="tools", daemon=True).start()
     log.info("product: %s (type %s%s)", mozart.display_name, mozart.type_number,
              "" if mozart.verified else ", not verified against the app")
     if nl_type and nl_jid_too:

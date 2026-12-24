@@ -40,6 +40,11 @@ the application share one version.
 
 ### Changed
 
+- **The support file covers a day.** It holds the last 24 hours of the log
+  without the requests made every few seconds, which are now logged only at
+  DEBUG. It also says whether ffmpeg, arecord and aplay work: each is tried
+  at the start, and one that is missing or broken is logged as an error.
+
 - **A link room, not only a BeoLab 3500.** *Also on the bus* says a link room,
   which a BeoLink Active or Passive is as well; `beolab3500` is still read.
   A link room found on the bus can be given a name.
@@ -68,6 +73,35 @@ the application share one version.
 - **A listener joining a disc that plays no longer restarts it.** The disc
   was chosen again, which could start it over, and the machine was switched
   off when the listener left.
+- **Back on the discs, the disc plays.** Coming back to CD from another
+  source, the machine named the disc and left it standing. PLAY is now
+  pressed when it does not start by itself.
+- **A switched-off machine stays off.** A status it repeats after standby was
+  taken as playing, which switched the product, and the products playing
+  along, on again.
+- **A product playing along that turns away switches the machine off.** When
+  the last product chosen to play along leaves by itself, the machine goes
+  to standby. One taken away from the app leaves it on.
+- **A listener that comes back on its old connection is answered.** A
+  product that left and asked again for a source on the connection it kept
+  got no answer and never played.
+- **The product's own sources leave the machine alone.** Choosing Internet
+  radio or Line-In asked the machine for sound, which woke it on its discs,
+  and the discs then took over.
+- **Renamed sources are offered to the other products.** Sources under the
+  owner's names, Internet radio among them, were left out of what the other
+  products are told. An own source beside a source of the machine's of the
+  same kind gets an item of its own: the two under one name made the
+  network refuse the product's whole description.
+- **The description is not sent again and again.** It is sent again only
+  when something in it has changed, and one that is refused only at the
+  next start.
+- **Changing station keeps the sound.** The stream fell behind while the new
+  station was opening and never caught up, so the listeners dropped all of
+  it. The same could happen when an input was started again.
+- **A track ends on the listeners when the source changes.** A product
+  shown a disc's track was told it ended when the source became one
+  without tracks.
 
 ## 0.5.0 — 2026-12-21
 

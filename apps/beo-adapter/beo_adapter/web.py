@@ -459,6 +459,7 @@ class WebStream:
     def diagnostics(self) -> dict:
         """What someone helping the owner wants to see first."""
         from beo.mozart import facade
+        from . import admin
         out = facade._beolink_out
         clock = getattr(getattr(out, "role", None), "clock", None)
         mirror = getattr(self.listening, "configuration", None)
@@ -483,6 +484,7 @@ class WebStream:
             "ptp": clock.status() if hasattr(clock, "status") else None,
             "configuration": configuration,
             "recognition": facade.recognition(),
+            "tools": admin.tools(),
             "restartPending": self.restarter.pending,
         }
 

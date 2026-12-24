@@ -338,3 +338,23 @@ def test_each_source_can_take_its_sound_from_another_input(tmp_path, monkeypatch
         "CD": "plughw:CARD=Digital,DEV=0", "A.AUX": "hw:1,0"}
     assert admin.source_center_on("") and admin.source_center_on("on")
     assert not admin.source_center_on("off")
+
+
+def test_each_tool_the_sound_goes_through_is_tried_once_and_what_came_of_it_kept():
+    """A tool that is missing, or dies at once as one built for another
+    processor does, is silence with no other trace."""
+    from types import SimpleNamespace
+    answers = {"ffmpeg": SimpleNamespace(returncode=-4, stdout="", stderr=""),
+               "arecord": SimpleNamespace(returncode=0, stdout="arecord: version 1.2.8 by Jaroslav\n",
+                                          stderr=""),
+               "aplay": FileNotFoundError()}
+
+    def run(argv, **kw):
+        a = answers[argv[0]]
+        if isinstance(a, Exception):
+            raise a
+        return a
+    found = admin.check_tools(run=run)
+    assert found == {"ffmpeg": "failed: killed by SIGILL", "arecord": "ok: arecord: version 1.2.8 by Jaroslav",
+                     "aplay": "missing"}
+    assert admin.tools() == found
