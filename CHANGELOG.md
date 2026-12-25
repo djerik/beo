@@ -5,6 +5,33 @@ the application share one version.
 
 ## Unreleased
 
+### Added
+
+- **A tone as an input.** `tone:<Hz>` can be the input of a source, so a test
+  product without the machine plays a tone of its own pitch for each source
+  it has not got, through the same sound path as the real inputs.
+- **An input without a signal says so.** When a capture keeps failing for
+  5 seconds, as a digital input does with nothing coming in, the log and the
+  support file say that no sound comes in on that input, and again when it
+  comes back.
+
+### Changed
+
+- **Internet radio plays as a network radio in the app.** The player heads it
+  with the radio's icon and shows it as live, where it said Line-In and showed
+  a track's progress. Not tried in the app yet.
+
+### Removed
+
+- **`--beolink-tone`.** It sent one tone to every listener whatever played;
+  a `tone:` input does that per source.
+
+### Fixed
+
+- **The machine switched itself on every hour.** The clock the machine
+  broadcasts each hour was taken as the machine starting the source it last
+  played, and a product playing along was brought in.
+
 ## 0.6.0 — 2026-12-24
 
 ### Added

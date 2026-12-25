@@ -48,9 +48,37 @@ SOURCE_INPUTS: Dict[str, object] = {}
 ON_RADIO_TITLE = None
 
 
+class ToneInput:
+    """A tone at the pace of a sound card: the input of a source a product
+    without the machine behind it has not got. Each such source can have a
+    pitch of its own, so a change of source is heard."""
+
+    def __init__(self, hz: float, fmt: AudioFormat):
+        self.format = fmt
+        self._tone = ToneSource(fmt, hz, 0.2)
+        self._next: Optional[float] = None
+
+    def start(self) -> "ToneInput":
+        self._next = time.perf_counter()
+        return self
+
+    def stop(self) -> None:
+        self._next = None
+
+    def read_block(self) -> bytes:
+        if self._next is None:
+            self._next = time.perf_counter()
+        self._next += self.format.interval_s
+        time.sleep(max(0.0, self._next - time.perf_counter()))
+        return self._tone.read_block()
+
+
 def open_input(device: str, fmt: AudioFormat):
-    """An input by its name: a station after "radio:", and else a sound card,
-    with the switches in front of its converter after a bar."""
+    """An input by its name: a station after "radio:", a tone of so many
+    hertz after "tone:", and else a sound card, with the switches in front of
+    its converter after a bar."""
+    if device.startswith("tone:"):
+        return ToneInput(float(device[len("tone:"):]), fmt)
     if device.startswith("radio:"):
         from .radio import RadioInput
         return RadioInput(device[len("radio:"):], fmt,
@@ -167,7 +195,7 @@ class BeolinkOut:
 
     def __init__(self, jid: str, name: str, peers: List[dict], device: str = "hw:0,0", *,
                  mac: Optional[str] = None, product_type: str = "",
-                 tone: bool = False, clock=None,
+                 clock=None,
                  sources: Iterable[SourceDescriptor] = STANDARD_SOURCES):
         from beo.mozart import facade
         self.jid, self.name = jid, name
@@ -188,10 +216,7 @@ class BeolinkOut:
             self.ident = dataclasses.replace(self.ident, type_no=int(facade.nl_type_number()),
                                              item_no=int(facade.nl_item_number()))
         self.fmt = AudioFormat(RATE_HZ)         # the ADC delivers the link's one rate directly
-        self.tone = tone
-        if tone:
-            self.capture = None
-        elif SOURCE_INPUTS:
+        if SOURCE_INPUTS:
             self.capture = Fanout(SourceInputs(device, self.fmt, SOURCE_INPUTS,
                                                lambda: facade._active.get("source")))
         else:
@@ -225,7 +250,7 @@ class BeolinkOut:
         # with listeners or without. Off unless asked for: snippets of the
         # sound are sent to Shazam. The page switches it while we run.
         self._recognition_lock = threading.Lock()
-        self.recognizer = self._recognizer() if facade.recognition_wanted() and self.capture else None
+        self.recognizer = self._recognizer() if facade.recognition_wanted() else None
 
     def _report(self, listener_jid: str, joined: bool) -> None:
         if self.on_expand_result is None:
@@ -290,7 +315,7 @@ class BeolinkOut:
                     product_type=peer_d.get("productType", ""))
         # No check of the listener's own rate: the rate a product SENDS as a
         # source is not what it accepts, and every listener accepts 44 100.
-        audio = ToneSource(self.fmt, 440.0, 0.2) if self.tone else self.capture.subscribe(listener_jid)
+        audio = self.capture.subscribe(listener_jid)
 
         def drive():
             joined = False
@@ -298,8 +323,7 @@ class BeolinkOut:
                 joined = self.role.expand(peer, self.source(), audio) is not None
                 if not joined:
                     log.warning("expand to %s failed", peer.name)
-                    if self.capture:
-                        self.capture.unsubscribe(listener_jid)
+                    self.capture.unsubscribe(listener_jid)
             except Exception:
                 log.exception("expand to %s crashed", peer.name)
             finally:
@@ -381,7 +405,7 @@ class BeolinkOut:
         known = self._peer(jid) or {}
         peer = Peer(jid=jid, ip=session.peer_ip, name=known.get("friendlyName", ""),
                     product_type=known.get("productType", ""))
-        audio = ToneSource(self.fmt, 440.0, 0.2) if self.tone else self.capture.subscribe(jid)
+        audio = self.capture.subscribe(jid)
         # The source under its own name: the borrower lists it beside our
         # product's name, as its own source list does.
         lis = self.role.adopt(peer, session, audio, source)
@@ -425,8 +449,7 @@ class BeolinkOut:
 
     def _left(self, peer: Peer) -> None:
         log.info("%s left", peer.name or peer.jid)
-        if self.capture:
-            self.capture.unsubscribe(peer.jid)
+        self.capture.unsubscribe(peer.jid)
         from beo.mozart import facade
         facade.listener_left(peer.jid)
         # A machine switched on for a borrower is switched off again when the
@@ -458,8 +481,7 @@ class BeolinkOut:
         finally:
             with self._lock:
                 self._removing.discard(listener_jid)
-        if self.capture:
-            self.capture.unsubscribe(listener_jid)
+        self.capture.unsubscribe(listener_jid)
         return ok
 
     def clear(self) -> None:
@@ -470,14 +492,14 @@ class BeolinkOut:
         from .recognition import ShazamHelper
         r = self.recognizer
         return {"running": r is not None, "listening": bool(r is not None and r.listening),
-                "available": self.capture is not None and ShazamHelper().available()}
+                "available": ShazamHelper().available()}
 
     def set_recognition(self, on: bool) -> None:
         """Start or stop naming what the machine plays. Stopped, nothing it
         named is shown any longer; what it looked up stays on disk."""
         from beo.mozart import facade
         with self._recognition_lock:
-            if on and self.recognizer is None and self.capture is not None:
+            if on and self.recognizer is None:
                 self.recognizer = self._recognizer()
             elif not on and self.recognizer is not None:
                 recognizer, self.recognizer = self.recognizer, None

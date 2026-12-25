@@ -451,9 +451,6 @@ def main(argv=None) -> int:
             out.is_mozart = directory.is_mozart
         if web is not None:
             web.machine = out.capture
-            if out.tone:
-                from beo.networklink.audio import Fanout, ToneSource
-                web.machine = Fanout(ToneSource(out.fmt, 440.0, 0.2), paced=False)
         if dial is not None:
             host = facade.HOSTNAME.rstrip(".")
             # The network's own time, when the clock follows it: the stamp the

@@ -1,4 +1,5 @@
 import struct
+import threading
 import time
 from types import SimpleNamespace
 
@@ -322,3 +323,46 @@ def test_a_source_that_gave_nothing_for_a_while_does_not_leave_the_timeline_behi
     clock[0] += interval + 100_000_000
     fo._distribute(b"z")
     assert q.get_nowait()[0] == n + 1
+
+
+def test_a_capture_that_keeps_failing_says_its_input_has_no_signal(caplog):
+    import io
+    import logging
+    from beo.networklink.audio import AlsaCapture
+
+    class Proc:
+        """arecord on a digital input with nothing coming in, then with sound."""
+        def __init__(self, sound):
+            self.stdout = io.BytesIO(sound)
+            self.last_words = "read error: Input/output error"
+            self.returncode = 1
+            self.drainer = threading.Thread(target=lambda: None)
+            self.drainer.start()
+
+        def wait(self, timeout=None):
+            return 1
+
+        def kill(self):
+            pass
+
+        def terminate(self):
+            pass
+
+    capture = AlsaCapture("hw:CARD=Digital,DEV=0", FORMAT_44100)
+    capture.RESTART_S, capture.NO_SIGNAL_S = 0.01, 0.05
+    spawned = []
+
+    def spawn():
+        spawned.append(1)
+        # silent for a while, then a few blocks of sound
+        return Proc(b"\0" * FORMAT_44100.payload_bytes * 3 if len(spawned) > 15 else b"")
+    capture._spawn = spawn
+    with caplog.at_level(logging.WARNING, logger="beo.networklink.audio"):
+        capture.start()
+        deadline = time.monotonic() + 3
+        while capture.blocks < 3 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        capture.stop()
+    said = [r.getMessage() for r in caplog.records]
+    assert sum("no sound from hw:CARD=Digital,DEV=0" in m for m in said) == 1
+    assert any("sound from hw:CARD=Digital,DEV=0 again" in m for m in said)

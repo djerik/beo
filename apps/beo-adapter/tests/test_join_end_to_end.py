@@ -42,7 +42,7 @@ class Product:
 
     def __init__(self, jid, name, others):
         self.jid, self.name = jid, name
-        self.out = BeolinkOut(jid, name, others, tone=True, clock=MonotonicClock())
+        self.out = BeolinkOut(jid, name, others, device="tone:440", clock=MonotonicClock())
         self.inn = BeolinkIn(self.out.ident, self.out.role.catalog, source=self.out)
         self.inn.server = Server(self.out.ident, self.inn._serve, port=0, bind=LOOPBACK).open()
         self.port = self.inn.server._sock.getsockname()[1]

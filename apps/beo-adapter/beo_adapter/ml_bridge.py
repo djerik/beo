@@ -435,6 +435,10 @@ class MlBridge(facade.MlBackend):
             # the bus any more, so drop the listeners and tell the app.
             facade.go_standby(from_app=False)
             return
+        if new.play_state in (PlayState.STANDBY, PlayState.UNKNOWN):
+            # Still off: what changed is the clock the machine broadcasts every
+            # hour, or its display. The source it remembers is not playing.
+            return
         source = self.profile.source_coded(new.source)
         if source is None:
             # A source the product plays into the machine through its aux

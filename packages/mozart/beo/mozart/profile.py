@@ -18,11 +18,16 @@ SourceEntry = Tuple[str, str, str]
 
 class PlainSource(NamedTuple):
     """A source the product has that is a name and nothing to browse: the
-    slot the machine knows it by, its remote-menu item and what it is called."""
+    slot the machine knows it by, its remote-menu item, what it is called and
+    the type the app is told it is while it plays. The type chooses what the
+    player heads the screen with, and whether it shows a live stream or a
+    track's progress: "lineIn" is headed Line-In with a progress bar,
+    "netRadio" with the radio's icon and Live."""
 
     slot: str
     item_id: str
     name: str
+    kind: str = "lineIn"
 
 
 # Remote-menu ids must be GUIDs (docs/app-protocol.md §5). This one is ours,
@@ -188,7 +193,7 @@ class ProductProfile:
             },
         }
         previous = self._first_items(items, labels)
-        for _slot, item_id, name in self.plain_sources:
+        for _slot, item_id, name, _kind in self.plain_sources:
             name = labels.get(item_id, name)
             if previous == REMOTE_ROOT_ID:
                 items[previous]["firstChildMenuItemId"] = item_id

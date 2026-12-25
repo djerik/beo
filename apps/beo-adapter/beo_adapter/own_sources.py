@@ -46,6 +46,8 @@ LINEIN, RADIO = "linein", "beoradio"
 # What the app's menu lists them under, and the name they start with.
 ITEMS = {LINEIN: ("b0000000-0000-4000-8000-00000000000f", "Line-In"),
          RADIO: ("b0000000-0000-4000-8000-000000000010", "Internet radio")}
+# The type the app is told while they play: the radio is a live stream.
+KINDS = {LINEIN: "lineIn", RADIO: "netRadio"}
 NONE = "none"
 ROUTES = (NONE, "N.MUSIC", "N.RADIO", "A.AUX", "A.MEM")
 CENTER_ROUTES = ("N.MUSIC", "N.RADIO")
@@ -139,7 +141,7 @@ def write_own(rows: dict, path: Optional[str] = None) -> None:
 
 def plain_sources(own: Dict[str, OwnSource]) -> tuple:
     """The own sources as items of the app's menu."""
-    return tuple(PlainSource(s.slot, ITEMS[s.slot][0], s.name) for s in own.values())
+    return tuple(PlainSource(s.slot, ITEMS[s.slot][0], s.name, KINDS[s.slot]) for s in own.values())
 
 
 def descriptors(own: Dict[str, OwnSource]) -> tuple:

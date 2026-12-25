@@ -29,7 +29,7 @@ def directory():
 @pytest.fixture
 def out(directory):
     """Built while the directory is still empty — the order the service runs in."""
-    o = BeolinkOut(OWN, "Synthetic 9000", facade.peers(), tone=True, clock=MonotonicClock())
+    o = BeolinkOut(OWN, "Synthetic 9000", facade.peers(), device="tone:440", clock=MonotonicClock())
     o.expanded = []
     o.done = threading.Event()
 
@@ -50,7 +50,7 @@ def test_listener_heard_after_startup_can_be_expanded_to(out, directory):
 
 
 def test_the_catalogue_is_the_sources_it_is_built_with(directory):
-    o = BeolinkOut(OWN, "Synthetic 9000", facade.peers(), tone=True, clock=MonotonicClock(),
+    o = BeolinkOut(OWN, "Synthetic 9000", facade.peers(), device="tone:440", clock=MonotonicClock(),
                    sources=(SOURCES["RADIO"], SOURCES["CD"]))
     assert [s.key for s in o.role.catalog.sources] == ["RADIO", "CD"]
 
@@ -58,19 +58,19 @@ def test_the_catalogue_is_the_sources_it_is_built_with(directory):
 def test_what_is_streamed_is_the_source_the_machine_is_on(directory, monkeypatch):
     """A listener is told what plays, so a radio described as the CD shows
     the wrong source on every speaker in the group."""
-    o = BeolinkOut(OWN, "Synthetic 9000", facade.peers(), tone=True, clock=MonotonicClock(),
+    o = BeolinkOut(OWN, "Synthetic 9000", facade.peers(), device="tone:440", clock=MonotonicClock(),
                    sources=(SOURCES["CD"], SOURCES["RADIO"]))
     monkeypatch.setattr(facade, "_active", dict(facade._active, source=None))
     assert (o.source().key, o.source().name) == ("CD", "Synthetic 9000")
     facade._active["source"] = "RADIO"
     assert o.source().key == "RADIO"
     # with nothing behind the product, the one input a speaker has
-    assert BeolinkOut(OWN, "Synthetic", facade.peers(), tone=True,
+    assert BeolinkOut(OWN, "Synthetic", facade.peers(), device="tone:440",
                       clock=MonotonicClock()).source().key == "linein"
 
 
 def test_a_source_the_owner_named_is_streamed_under_that_name(directory, monkeypatch):
-    o = BeolinkOut(OWN, "Synthetic 9000", facade.peers(), tone=True, clock=MonotonicClock(),
+    o = BeolinkOut(OWN, "Synthetic 9000", facade.peers(), device="tone:440", clock=MonotonicClock(),
                    sources=(SOURCES["CD"], SOURCES["AUX_A"].named("Record player")))
     assert [s.key for s in o.playable] == ["CD", "AUX_A"]
     monkeypatch.setattr(facade, "_active", dict(facade._active, source="AUX_A"))
@@ -80,7 +80,7 @@ def test_a_source_the_owner_named_is_streamed_under_that_name(directory, monkeyp
 def test_a_product_asked_to_join_is_told_of_the_source_though_nothing_plays_yet(directory, monkeypatch):
     """The app expands from a product that is idle: the product it asks to
     join asks back what plays, before the machine has started."""
-    o = BeolinkOut(OWN, "Synthetic 9000", facade.peers(), tone=True, clock=MonotonicClock(),
+    o = BeolinkOut(OWN, "Synthetic 9000", facade.peers(), device="tone:440", clock=MonotonicClock(),
                    sources=(SOURCES["CD"], SOURCES["RADIO"]))
     monkeypatch.setattr(facade, "_active", dict(facade._active, source=None, state="idle"))
     assert o._playing_now() is None
@@ -301,13 +301,6 @@ def test_recognition_starts_and_stops_while_the_product_runs(out, monkeypatch):
     assert out.recognition_status()["running"] is False
 
 
-def test_without_a_sound_card_recognition_cannot_be_switched_on(out, monkeypatch):
-    monkeypatch.setattr(out, "_recognizer", lambda: Recognizer())
-    out.recognizer = None
-    out.set_recognition(True)
-    assert out.recognizer is None and out.recognition_status()["available"] is False
-
-
 class Answer:
     """What a Mozart product answers a join request with."""
 
@@ -407,3 +400,16 @@ def test_the_sound_is_taken_from_the_input_of_the_source_that_plays():
 def facade_fmt():
     from beo.networklink.fps import FORMAT_44100
     return FORMAT_44100
+
+
+def test_a_tone_input_comes_at_the_pace_of_a_sound_card():
+    from beo_adapter.streaming import open_input
+    from beo.networklink.fps import AudioFormat, RATE_HZ
+    fmt = AudioFormat(RATE_HZ)
+    tone = open_input("tone:660", fmt).start()
+    began = time.perf_counter()
+    blocks = [tone.read_block() for _ in range(10)]
+    took = time.perf_counter() - began
+    tone.stop()
+    assert all(len(b) == fmt.payload_bytes for b in blocks)
+    assert took >= 9 * fmt.interval_s

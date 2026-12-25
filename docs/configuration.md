@@ -143,6 +143,12 @@ carry only the CD, and then the other sources are best taken off the bus. The
 input changes when the source does, and the listeners stay. The page lists
 the inputs the Pi has under *Sound*, for each source that is on.
 
+An input can also be a tone: `tone:440` is a 440 Hz tone at the pace of a
+sound card. It stands in for a source a test product without the machine
+behind it has not got, and each source can have a pitch of its own, so a
+change of source is heard at the listeners: `BEO_CAPTURE_DEVICE=tone:440`
+with `BEO_SOURCE_INPUTS=RADIO=tone:660`.
+
 The product can have two sources of its own, which every product can play:
 Line-In, the sound of one of the Pi's inputs, and Internet radio. They are
 switched on under *The product's own sources*, and kept in

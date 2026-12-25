@@ -99,6 +99,9 @@ class AlsaCapture:
     """
 
     RESTART_S = 1.0
+    # How long a capture may keep failing before the log says the input has
+    # no signal, rather than only that the recorder is started again.
+    NO_SIGNAL_S = 5.0
 
     def __init__(self, device: str = "hw:0,0", fmt: AudioFormat = FORMAT_44100, depth: int = 64):
         self.device = device
@@ -158,13 +161,18 @@ class AlsaCapture:
     def _read(self, stop: threading.Event) -> None:
         payload = self.format.payload_bytes
         ended = 0
+        failing_since: Optional[float] = None
+        told = False
         while not stop.is_set():
             proc = self.proc
             if proc is None:
                 return
             buf = proc.stdout.read(payload)
             if buf and len(buf) == payload:
-                ended = 0
+                if told:
+                    log.warning("ALSA: sound from %s again after %.0f s", self.device,
+                                time.monotonic() - failing_since)
+                ended, failing_since, told = 0, None, False
                 self._queue(buf)
                 continue
             if stop.is_set():
@@ -179,10 +187,20 @@ class AlsaCapture:
                 proc.kill()
             proc.drainer.join(timeout=0.5)
             ended += 1
+            if failing_since is None:
+                failing_since = time.monotonic()
             # Once a minute while it keeps failing, not once a second.
             (log.warning if ended % 60 == 1 else log.debug)(
                 "ALSA: the stream ended (%s) — starting it again",
                 proc.last_words or "arecord exit %s" % proc.returncode)
+            if not told and time.monotonic() - failing_since >= self.NO_SIGNAL_S:
+                # A card clocked by its input, a digital input among them,
+                # gives nothing while no signal comes in: the source is not
+                # sending, or its cable is out.
+                told = True
+                log.error("ALSA: no sound from %s for %.0f s: nothing comes in on the input. "
+                          "Is the source sending, and is its cable in?", self.device,
+                          time.monotonic() - failing_since)
             if stop.wait(self.RESTART_S):
                 return
             with self._lock:

@@ -529,3 +529,24 @@ def test_a_network_source_with_nothing_to_play_says_so_on_the_display(monkeypatc
     br.source_center.active = "N.RADIO"
     br._network_source_asked("N.RADIO")
     assert br.source_center.metadata["N.RADIO"].text == "NO SELECTION"
+
+
+def test_the_clock_the_machine_broadcasts_while_off_leaves_it_off(monkeypatch):
+    def telegram(hexes):
+        raw = bytearray.fromhex(hexes)
+        raw[-2] = checksum(bytes(raw[:-2]))
+        return Telegram.parse(bytes(raw))
+    off_on_radio = telegram("83c10114006f00871504" "6f01000000" "7e01ffffffff06ffffffffffffffffff0000")
+    clock = telegram("80c1011400000040" "0b0b0a00032330000023122606" "0000")
+    monkeypatch.setattr(facade, "_active", dict(facade._active, source=None, state="stopped"))
+    monkeypatch.setattr(facade, "_power", {"value": "standby"})
+    fake = Fake()
+    br = MlBridge(BS9000, transport=fake, source_center=False)
+    br.start()
+    fake.inject(off_on_radio)
+    assert wait(lambda: br.player.state.play_state.name == "STANDBY")
+    fake.inject(clock)
+    assert wait(lambda: br.player.state.clock is not None)
+    time.sleep(0.1)
+    assert facade._power["value"] == "standby" and facade._active["source"] is None
+    br.close()

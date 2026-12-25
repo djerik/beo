@@ -224,6 +224,20 @@ def test_the_app_is_told_the_station_and_what_plays(product, monkeypatch):
     assert (meta["title"], meta["artistName"], meta["albumName"]) == ("Song", "Band", "One")
 
 
+def test_the_radio_plays_as_a_live_network_radio_and_line_in_as_line_in(product, monkeypatch):
+    monkeypatch.setattr(facade, "CD_COUNT", 0)
+    monkeypatch.setattr(facade, "cover_address", lambda url: url)
+    product.select_source(RADIO)
+    product.radio_title("Band - Song")
+    assert facade.current_source()["type"] == {"value": "netRadio"}
+    meta = facade.now_metadata()
+    assert meta["source"] == "netRadio"
+    facade.set_plain_playing(RADIO, name="One", art="http://logo.example/one.png", live="Song")
+    assert {a["key"] for a in facade.now_metadata()["art"]} == {"512x512", "256x256", "128x128"}
+    assert [s.kind for s in own_sources.plain_sources(
+        {LINEIN: own_sources.OwnSource(LINEIN, name="Line-In", input="hw:0,0")})] == ["lineIn"]
+
+
 # ---- radio -----------------------------------------------------------------
 def test_the_stations_are_kept_in_order(tmp_path):
     path = str(tmp_path / "radio.json")
@@ -316,6 +330,7 @@ def test_an_input_is_a_station_or_a_card():
     from beo_adapter import streaming
     assert isinstance(streaming.open_input("radio:http://s.example/x", FORMAT_44100), RadioInput)
     assert type(streaming.open_input("hw:0,0", FORMAT_44100)).__name__ == "AlsaCapture"
+    assert type(streaming.open_input("tone:440", FORMAT_44100)).__name__ == "ToneInput"
     inputs = streaming.SourceInputs("hw:0,0", FORMAT_44100,
                                     {RADIO: lambda: "radio:http://now.example"}, lambda: RADIO)
     assert inputs.device_now() == "radio:http://now.example"

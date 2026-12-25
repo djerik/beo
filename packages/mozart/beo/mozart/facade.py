@@ -1233,11 +1233,19 @@ def now_metadata():
                 title=_without_digits(told.get("title", "")) or told.get("name")
                 or (plain.name if plain else ""),
                 track=0, trackCount=0, id=0,
-                art=[{"key": "512x512", "size": "large", "type": "image", "hasLocalImage": False,
-                      "url": art}] if art else [],
-                source="lineIn" if plain else "",
+                art=[{"key": key, "size": size, "type": "image", "hasLocalImage": False,
+                      "url": art} for key, size in _art_sizes(plain)] if art else [],
+                source=plain.kind if plain else "",
                 sourceInternalId=plain.slot.lower() if plain else "", uri="")
     return meta
+
+
+def _art_sizes(plain):
+    """The picture's sizes as the app reads them for a source of this type: a
+    network radio's picture by the keys of three sizes, the rest by the large."""
+    if plain is not None and plain.kind == "netRadio":
+        return (("512x512", "large"), ("256x256", "medium"), ("128x128", "small"))
+    return (("512x512", "large"),)
 
 
 # What plays on a source of the product's own, by slot: the station's name and
@@ -1611,8 +1619,8 @@ def current_source():
         return mozart_source("", "", "unknown")
     plain = plain_source(_active["source"])
     if plain is not None:
-        # Line-in is the app's one plain source: a name and nothing to browse.
-        return mozart_source("lineIn", plain.name, "lineIn")
+        # A name and nothing to browse, of the type it plays as.
+        return mozart_source(plain.kind, plain.name, plain.kind)
     return mozart_source(active_content_uri(), f"CD {_active['cd']}", "classicsAdapter")
 
 
@@ -1844,7 +1852,7 @@ def run(argv=None, ml_backend=None, beolink_out_factory=None, profile=None):
     """Start the Mozart facade.
 
     ml_backend: an MlBackend. beolink_out_factory: callable(jid, name, peers,
-    device=..., tone=...) -> object with add/remove/clear/progress/listeners.
+    device=...) -> object with add/remove/clear/progress/listeners.
     The facade has none of its own: without one, --beolink has no sound.
     profile: a ProductProfile saying what product this is. The default is a
     plain speaker, so an application with real hardware behind it passes its
@@ -1883,10 +1891,6 @@ def run(argv=None, ml_backend=None, beolink_out_factory=None, profile=None):
                          "that without objection. Set it "
                          "only to recreate the old split arrangement")
     ap.add_argument("--beolink-device", default="hw:0,0")
-    ap.add_argument("--beolink-tone", action="store_true",
-                    help="send a 440 Hz tone to the listeners instead of the "
-                         "sound card's audio: proves the BeoLink plane without "
-                         "a machine on the bus")
     ap.add_argument("--airplay", action="store_true",
                     help="send the audio over AirPlay instead of BeoLink. "
                          "The BeoLink audio plane expects membership in the "
@@ -1929,7 +1933,7 @@ def run(argv=None, ml_backend=None, beolink_out_factory=None, profile=None):
             log.warning("BeoLink jid %s differs from the Mozart jid — the app will "
                         "not be able to show the group", a.beolink_jid)
         _beolink_out = BeolinkOut(beolink_jid, FRIENDLY, peers(),
-                                  device=a.beolink_device, tone=a.beolink_tone,
+                                  device=a.beolink_device,
                                   product_type=nl_product_type())
         if hasattr(_beolink_out, "on_expand_result"):
             _beolink_out.on_expand_result = _expand_result
