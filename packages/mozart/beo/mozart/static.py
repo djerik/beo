@@ -40,7 +40,7 @@ GET_ROUTES = {
     "/api/v1/beolink/available-listeners": lambda: [
         {"jid": p["jid"]} for p in facade.peers()],
     "/api/v1/beolink/peers": lambda: [dict(p) for p in facade.peers()],
-    "/api/v1/network": lambda: {"interfaces": [{"type": "wlan", "macAddress": facade.MAC}]},
+    "/api/v1/network": facade.network_status,
     # The product has no software of B&O's to fetch, and says so: the app's
     # setup asks it to download, then reads this until the state says whether
     # there is an update, and skips the step on noUpdatesAvailable. The state
@@ -154,6 +154,10 @@ GET_ROUTES = {
     "/api/v1/sound/settings/roomCompensation": lambda: {},
     "/api/v1/setup/allowuserdataupload": lambda: dict(facade._user_data_upload),
     "/api/v1/stand/info": lambda: facade.NOT_FOUND,
+    # No microphones: both off, so the About page says Off. A 404 reads as
+    # unknown, which the page shows as On.
+    "/api/v1/state/microphones": lambda: {"microphoneState": {"value": "off"},
+                                          "microphoneSwitchState": {"value": "off"}},
     "/api/v1/stand/endstops": lambda: facade.NOT_FOUND,
     "/api/v1/stand/status": lambda: facade.NOT_FOUND,
 }

@@ -38,6 +38,13 @@ the application share one version.
 - **The update failed with "Permission denied" on `.git`.** A git run with
   sudo in the clone left files only root could write. The update gives them
   back to the clone's owner before it fetches.
+- **The About page in the app was empty.** The network answer lacked what
+  the page reads, which threw inside the app and left every row out. It now
+  says which interface is in use and its address, so the page shows the IP
+  address.
+- **The About page shows only what the product has.** No touch or
+  front-end processor rows, the hardware address of the interface in use
+  only, and the microphones as Off.
 - **A disc's cover did not show in the app.** The app asks for a cover over
   https, and was given the product's copy, which is served over http only. It
   is given the archive's address again; the other products keep the copy.

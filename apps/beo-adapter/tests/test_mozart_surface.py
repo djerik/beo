@@ -35,6 +35,7 @@ with open(os.path.join(HERE, "peers.synthetic.json"), encoding="utf-8") as _f:
 from beo_adapter.classics_adapter_profile import ClassicsAdapterProfile  # noqa: E402
 
 SYNTHETIC_MAC = "00:00:5E:00:53:01"
+SYNTHETIC_IP = "192.0.2.10"
 
 
 @pytest.fixture(autouse=True, scope="module")
@@ -51,6 +52,8 @@ def pristine_facade():
     # The facade reports the machine's own hardware address, which would make
     # three recorded answers differ on every machine the tests run on.
     facade.MAC = SYNTHETIC_MAC
+    # Its address on the network likewise.
+    facade.get_lan_ip = lambda: SYNTHETIC_IP
     # Both of these are injected by run() on the real service, and a reload
     # puts the module back to its bare defaults, so they go in here together.
     facade._apply_profile(ClassicsAdapterProfile())

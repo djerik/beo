@@ -1369,16 +1369,18 @@ def product_info():
         "bootloader": {"version": FIRMWARE},
         "componentVersions": {"items": [{"component": "SW", "version": FIRMWARE}]},
         "encryptionInfo": {"algorithm": "", "keyLength": 0, "publicKey": ""},
-        "fep": {"version": FIRMWARE},
+        # Empty: the product has no front-end processor and no touch panel,
+        # and the About page leaves out a row with no version.
+        "fep": {"version": ""},
         "name": {"friendlyName": FRIENDLY},
         "pcbRevisions": {"items": []},
         "powerDelivery": {"version": "1.0"},
         "production": {
-            "hardwareRevision": "1",
+            "hardwareRevision": "-",
             "itemNumber": ITEM_NUMBER,
+            # Only the interface the product is on: the other's row says "-".
             "macAddresses": {"macAddresses": [
-                {"name": "ethernet", "mac": MAC},
-                {"name": "wlansta", "mac": MAC},
+                {"name": "ethernet" if OUR_TRANSPORT == "wired" else "wlansta", "mac": MAC},
             ]},
             "productDefaultName": PROFILE.product_default_name,
             "productionSite": "emulator",
@@ -1387,12 +1389,34 @@ def product_info():
             "typeNumber": TYPE_NUMBER,
             "wifiCountryCode": "DK",
         },
-        "touch": {"version": FIRMWARE},
+        "touch": {"version": ""},
         # Present but empty: a speaker, not a TV, and nothing throws walking in.
         "tv": {"edid": {"name": "", "year": 0},
                "lge": {"country": "", "countryGroup": "", "deviceId": "",
                        "firmwareVersion": "", "language": "", "screenSize": 0,
                        "webOsDialect": ""}},
+    }
+
+
+def network_status():
+    """GET api/v1/network -> MozartNetworkStatus
+
+    The app's About page reads the address from the interface activeInterface
+    names, and the wifi quality from wireless.networkInfo even on a cable; a
+    missing wireless object throws inside it and leaves the page empty.
+    """
+    try:
+        ip = get_lan_ip()
+    except OSError:
+        ip = ""
+    on = OUR_TRANSPORT if ip else "none"
+    return {
+        "activeInterface": on,
+        "wired": {"isActive": on == "wired",
+                  "ipInfo": {"ipAddress": ip if on == "wired" else "", "isDhcp": True}},
+        "wireless": {"isActive": on == "wireless", "autoPowerSave": False,
+                     "ipInfo": {"ipAddress": ip if on == "wireless" else "", "isDhcp": True},
+                     "networkInfo": {"ssid": "", "quality": "none"}},
     }
 
 

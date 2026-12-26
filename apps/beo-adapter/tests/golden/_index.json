@@ -62,6 +62,7 @@
   "/api/v1/stand/info": "api_v1_stand_info.json",
   "/api/v1/stand/status": "api_v1_stand_status.json",
   "/api/v1/state": "api_v1_state.json",
+  "/api/v1/state/microphones": "api_v1_state_microphones.json",
   "/api/v1/state/power": "api_v1_state_power.json",
   "/api/v1/timers": "api_v1_timers.json"
 }

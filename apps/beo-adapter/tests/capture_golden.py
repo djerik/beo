@@ -40,6 +40,9 @@ with open(os.path.join(HERE, "peers.synthetic.json"), encoding="utf-8") as _f:
 facade.set_peers_provider(lambda: SYNTHETIC_PEERS)
 # A fixed hardware address too: the facade reports the machine's own.
 facade.MAC = "00:00:5E:00:53:01"
+# And a fixed address on the network, which the facade otherwise reads off
+# the machine it runs on.
+facade.get_lan_ip = lambda: "192.0.2.10"
 from beo_adapter.classics_adapter_profile import ClassicsAdapterProfile  # noqa: E402
 
 # The answers below are this product's, so the profile has to be in place

@@ -233,11 +233,35 @@ inside the app, which then reports the useless "could not find the product"
 error, which is exactly what a thinner response produced. In particular:
 
 - `production.productionTimestamp` must be a date and time the app can parse.
-- `production.macAddresses.macAddresses` needs entries whose `name` contains
-  `ethernet` and `wlansta` (matched case-insensitively).
+- `production.macAddresses.macAddresses` must be a list, and every entry
+  needs a `name`. The About page shows the first entry whose name contains
+  `ethernet`, and the first containing `wlansta` (matched case-insensitively),
+  and "-" for one that is missing.
 - `apple.homeApp`, `fep.version` and `touch.version` are read directly.
 - The `tv` subtree must be present even for a speaker, so nothing throws
   walking into it; empty values assert no TV capability.
+- An empty `fep.version` or `touch.version` leaves its row off the About page.
+
+### `GET api/v1/network`
+
+The About page loads this together with `product/info`, the microphones, the
+stand and the software update, and shows no rows at all when any of them
+throws. An error answer, a 404 included, is safe; a 200 with a missing object
+is not:
+
+- `wireless.networkInfo` must be present, even when the product is on a
+  cable: the wifi quality is read from it unconditionally.
+- `activeInterface` is `wired`, `wireless`, `none` or `unknown`. The IP row
+  shows `wired.ipInfo.ipAddress` or `wireless.ipInfo.ipAddress` by it, so the
+  `ipInfo` of the interface it names must be present.
+
+### `GET api/v1/state/microphones` and `GET api/v1/stand/info`
+
+Both rows are on the About page whatever is answered. A 404 on the
+microphones reads as unknown, which shows as On; a 200 needs both
+`microphoneState.value` and `microphoneSwitchState.value`, and `off` in
+either shows Off. A 404 on the stand shows its type as None; a stand answered
+changes the product's controls in the app as well.
 
 ### `GET api/v1/remote` (dictionary of remote menu items)
 

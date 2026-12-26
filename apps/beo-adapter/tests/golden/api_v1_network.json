@@ -1,8 +1,22 @@
 {
-  "interfaces": [
-    {
-      "type": "wlan",
-      "macAddress": "00:00:5E:00:53:01"
+  "activeInterface": "wired",
+  "wired": {
+    "isActive": true,
+    "ipInfo": {
+      "ipAddress": "192.0.2.10",
+      "isDhcp": true
     }
-  ]
+  },
+  "wireless": {
+    "isActive": false,
+    "autoPowerSave": false,
+    "ipInfo": {
+      "ipAddress": "",
+      "isDhcp": true
+    },
+    "networkInfo": {
+      "ssid": "",
+      "quality": "none"
+    }
+  }
 }

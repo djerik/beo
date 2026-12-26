@@ -5,7 +5,8 @@ import types
 
 import pytest
 
-from beo.mozart import facade
+from beo.mozart import facade
+
 from beo.mozart import beozone
 
 
@@ -245,3 +246,33 @@ def test_the_source_played_is_kept_for_the_next_start(monkeypatch, tmp_path):
     facade._remember_source()
     monkeypatch.setattr(facade, "_last_source", None)
     assert facade.last_source() == ""
+
+
+@pytest.mark.parametrize("transport", ["wired", "wireless"])
+def test_the_network_says_the_address_on_the_interface_in_use(monkeypatch, transport):
+    monkeypatch.setattr(facade, "OUR_TRANSPORT", transport)
+    monkeypatch.setattr(facade, "get_lan_ip", lambda: "192.0.2.7")
+    net = facade.GET_ROUTES["/api/v1/network"]()
+    assert net["activeInterface"] == transport
+    assert net[transport]["ipInfo"]["ipAddress"] == "192.0.2.7" and net[transport]["isActive"]
+    # the app reads the wifi quality whatever the interface
+    assert "quality" in net["wireless"]["networkInfo"]
+
+
+def test_off_the_network_no_interface_is_in_use(monkeypatch):
+    def no_address():
+        raise OSError
+    monkeypatch.setattr(facade, "get_lan_ip", no_address)
+    net = facade.GET_ROUTES["/api/v1/network"]()
+    assert net["activeInterface"] == "none" and net["wireless"]["networkInfo"] is not None
+
+
+@pytest.mark.parametrize("transport, name", [("wired", "ethernet"), ("wireless", "wlansta")])
+def test_the_about_page_is_given_only_what_the_product_has(monkeypatch, transport, name):
+    monkeypatch.setattr(facade, "OUR_TRANSPORT", transport)
+    info = facade.product_info()
+    assert [m["name"] for m in info["production"]["macAddresses"]["macAddresses"]] == [name]
+    # no front-end processor and no touch panel: their rows are left out
+    assert info["fep"] == {"version": ""} and info["touch"] == {"version": ""}
+    mics = facade.GET_ROUTES["/api/v1/state/microphones"]()
+    assert mics["microphoneState"]["value"] == mics["microphoneSwitchState"]["value"] == "off"
