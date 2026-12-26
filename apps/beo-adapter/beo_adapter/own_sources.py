@@ -292,6 +292,14 @@ class OwnSources:
         with self._lock:
             self._stop_feed()
             self.active = None
+        if (source.bus == NONE and facade._active.get("source") is None
+                and facade._active.get("state") == "started" and facade._power.get("value") == "on"):
+            # The machine is not told of a source that does not go into it:
+            # its disc would play on beside this one.
+            try:
+                self.inner.press("stop")
+            except Exception as e:      # noqa: BLE001
+                log.warning("the machine's disc could not be stopped: %s", e)
         if slot == RADIO:
             self._told_station()
         # Said before it counts as ours, so that the watch does not take the

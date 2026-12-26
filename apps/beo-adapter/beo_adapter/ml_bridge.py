@@ -452,6 +452,12 @@ class MlBridge(facade.MlBackend):
         if facade.plain_source(source.key) is not None:
             facade.apply_ml_source(source.key)
             return
+        if facade._active.get("source") is not None and not self._started_again(old, new):
+            # A source of the product's own plays, and the machine is where it
+            # was: on its discs, or stopped there when the own source began.
+            # Only the machine starting them again, or going to another disc,
+            # takes the product back.
+            return
         if new.disc is None:
             return
         try:
@@ -459,6 +465,15 @@ class MlBridge(facade.MlBackend):
                                   STATE_NAME.get(new.play_state, "stopped"))
         except ValueError as e:
             log.warning("state not applied: %s", e)
+
+    @staticmethod
+    def _started_again(old: MusicSystemState, new: MusicSystemState) -> bool:
+        """The machine went to this source or another disc, or started
+        playing on it."""
+        playing = (PlayState.PLAY, PlayState.WIND, PlayState.REWIND)
+        return new.play_state in playing and (old.play_state not in playing
+                                              or old.source != new.source
+                                              or old.disc != new.disc)
 
     @staticmethod
     def _bus_taken(old: MusicSystemState, new: MusicSystemState) -> None:

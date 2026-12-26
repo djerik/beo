@@ -1171,7 +1171,9 @@ def cd_metadata(cd, track):
     if heard:
         track_title = " – ".join(x for x in (heard.get("artist"), heard.get("title")) if x)
         artist, album = heard.get("artist") or artist, heard.get("album") or album
-        cover = cover_address(heard.get("cover") or "")
+        # The archive's own address: the app asks for a cover over https,
+        # which the product's copy is not served on.
+        cover = heard.get("cover") or ""
         if cover:
             # The app draws its own disc for a source named classicsAdapter
             # and shows the cover for any other (docs/app-protocol.md §7).
@@ -1227,6 +1229,21 @@ def now_metadata():
     # A product without discs has no disc to fall back on: with no source on
     # it says nothing is playing.
     told = plain_playing(plain.slot) if plain else {}
+    if plain is not None and plain.kind == "netRadio":
+        # A station as the app shows one: what it says plays now as the title
+        # and its name under it, which the app takes from the organization
+        # when there is no artist. The logo is the station's own address: the
+        # app asks for a radio's pictures over https, which the copy here is
+        # not served on.
+        name = told.get("name") or plain.name
+        logo = told.get("art", "")
+        meta.update(albumName=name, artistName="", organization=name,
+                    title=told.get("live") or name,
+                    track=0, trackCount=0, id=0,
+                    art=[{"key": key, "size": size, "type": "image", "hasLocalImage": False,
+                          "url": logo} for key, size in _art_sizes(plain)] if logo else [],
+                    source=plain.kind, sourceInternalId=plain.slot.lower(), uri="")
+        return meta
     art = cover_address(told.get("art", "")) if told.get("art") else ""
     meta.update(albumName=told.get("name", "") if told.get("live") else "",
                 artistName=told.get("artist", ""),

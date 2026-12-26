@@ -550,3 +550,25 @@ def test_the_clock_the_machine_broadcasts_while_off_leaves_it_off(monkeypatch):
     time.sleep(0.1)
     assert facade._power["value"] == "standby" and facade._active["source"] is None
     br.close()
+
+
+def test_the_disc_the_machine_goes_on_with_does_not_take_over_from_an_own_source(monkeypatch):
+    monkeypatch.setattr(facade, "_active", dict(facade._active, source=None, state="stopped"))
+    monkeypatch.setattr(facade, "_power", {"value": "on"})
+    fake = Fake()
+    br = MlBridge(BS9000, transport=fake, source_center=False)
+    br.start()
+    fake.inject(status(3, 4, 0x02, 0x2A))
+    assert wait(lambda: facade._active["cd"] == 3 and facade._active["state"] == "started")
+    # one of the product's own sources begins, which the machine is not told of
+    facade._active.update(source="RADIO", state="started")
+    fake.inject(status(3, 5, 0x02, 0x08))
+    assert wait(lambda: br.player.state.track == 5)
+    fake.inject(status(3, 5, 0x01, 0x20))
+    assert wait(lambda: br.player.state.play_state.name == "STOP")
+    time.sleep(0.1)
+    assert facade._active["source"] == "RADIO"
+    # the machine started on its discs again takes the product back
+    fake.inject(status(3, 5, 0x02, 0x20))
+    assert wait(lambda: facade._active["source"] is None and facade._active["track"] == 5)
+    br.close()

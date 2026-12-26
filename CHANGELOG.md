@@ -19,7 +19,11 @@ the application share one version.
 
 - **Internet radio plays as a network radio in the app.** The player heads it
   with the radio's icon and shows it as live, where it said Line-In and showed
-  a track's progress. Not tried in the app yet.
+  a track's progress.
+- **A station shows like a B&O radio station.** What the station says plays
+  now is the title, the station's name stands under it, and its logo shows.
+  The name was missing and the logo did not show in the app. Not tried in the
+  app yet.
 
 ### Removed
 
@@ -31,6 +35,17 @@ the application share one version.
 - **The machine switched itself on every hour.** The clock the machine
   broadcasts each hour was taken as the machine starting the source it last
   played, and a product playing along was brought in.
+- **The update failed with "Permission denied" on `.git`.** A git run with
+  sudo in the clone left files only root could write. The update gives them
+  back to the clone's owner before it fetches.
+- **A disc's cover did not show in the app.** The app asks for a cover over
+  https, and was given the product's copy, which is served over http only. It
+  is given the archive's address again; the other products keep the copy.
+- **Internet radio gave way to the CD after a few seconds.** A source of the
+  product's own that does not go into the machine left the machine's disc
+  playing, and the machine's next word about it took the product back to the
+  CD. Such a source now stops the disc, and only the machine starting its
+  discs again, or going to another disc, takes the product back.
 
 ## 0.6.0 — 2026-12-24
 

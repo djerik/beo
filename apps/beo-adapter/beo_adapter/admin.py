@@ -518,6 +518,31 @@ def _git(src: str, *args: str, timeout: float = 30) -> str:
                           check=True).stdout.strip()
 
 
+def _give_back(src: str) -> None:
+    """Give the clone's owner back what root made in it: a git run with sudo
+    leaves files the owner cannot write, and every later fetch and update by
+    the owner then fails on them."""
+    if getattr(os, "geteuid", lambda: -1)() != 0:
+        return
+    import pwd
+    owner = pwd.getpwuid(os.stat(src).st_uid)
+    if owner.pw_uid == 0:
+        return
+    given = 0
+    for top, dirs, files in os.walk(src):
+        for name in dirs + files:
+            path = os.path.join(top, name)
+            try:
+                if os.lstat(path).st_uid == 0:
+                    os.lchown(path, owner.pw_uid, owner.pw_gid)
+                    given += 1
+            except OSError:
+                pass
+    if given:
+        log.warning("update: %d files in the clone belonged to root and were given back to %s",
+                    given, owner.pw_name)
+
+
 def update_state(src: Optional[str] = None, version: str = "") -> dict:
     """The version, the releases there are, whether files here were edited
     (an update would refuse), and how the last update went."""
@@ -541,6 +566,7 @@ def fetch_versions(src: Optional[str] = None) -> Optional[str]:
     """Ask the repository for its releases; None, or what went wrong."""
     src = src or source_dir()
     try:
+        _give_back(src)
         _git(src, "fetch", "--quiet", "--tags", "origin", timeout=60)
         return None
     except subprocess.CalledProcessError as e:
@@ -557,6 +583,10 @@ def start_update(version: str = "", force: bool = False, src: Optional[str] = No
         return "no such version"
     if _updating():
         return "an update is running"
+    try:
+        _give_back(src)
+    except OSError as e:
+        log.warning("update: the clone could not be given back to its owner: %s", e)
     owner = _owner(src)
     script = src.rstrip("/") + "/deploy/update.sh"
     args = " ".join(x for x in (version, "--force" if force else "") if x)

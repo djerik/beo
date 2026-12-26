@@ -156,6 +156,21 @@ def test_choosing_an_own_source_plays_it_and_another_goes_to_the_machine(product
     assert product.inner.done[-1] == ("select", "CD")
 
 
+def test_a_source_not_played_into_the_machine_stops_the_disc_the_machine_plays(product):
+    product.own[RADIO] = OwnSource(RADIO, "Radio", "", own_sources.NONE)
+    facade._active.update(source=None, state="started")
+    facade._power["value"] = "on"
+    product.select_source(RADIO)
+    assert ("press", "stop") in product.inner.done
+    # a disc that stands still already is left as it is
+    product.inner.done.clear()
+    product.select_source(LINEIN)
+    product.press("standby")
+    facade._active.update(source=None, state="paused")
+    product.select_source(RADIO)
+    assert ("press", "stop") not in product.inner.done
+
+
 def test_an_own_source_on_the_aux_key_brings_the_machine_there(product):
     product.select_source(LINEIN)
     assert until(lambda: ("bus", "A.AUX") in product.inner.done)
@@ -221,7 +236,8 @@ def test_the_app_is_told_the_station_and_what_plays(product, monkeypatch):
     product.select_source(RADIO)
     product.radio_title("Band - Song")
     meta = facade.now_metadata()
-    assert (meta["title"], meta["artistName"], meta["albumName"]) == ("Song", "Band", "One")
+    assert (meta["title"], meta["artistName"], meta["albumName"], meta["organization"]) == (
+        "Band - Song", "", "One", "One")
 
 
 def test_the_radio_plays_as_a_live_network_radio_and_line_in_as_line_in(product, monkeypatch):
@@ -236,6 +252,21 @@ def test_the_radio_plays_as_a_live_network_radio_and_line_in_as_line_in(product,
     assert {a["key"] for a in facade.now_metadata()["art"]} == {"512x512", "256x256", "128x128"}
     assert [s.kind for s in own_sources.plain_sources(
         {LINEIN: own_sources.OwnSource(LINEIN, name="Line-In", input="hw:0,0")})] == ["lineIn"]
+
+
+def test_a_station_shows_its_text_its_name_under_it_and_its_own_logo(product, monkeypatch):
+    monkeypatch.setattr(facade, "CD_COUNT", 0)
+    monkeypatch.setattr(facade, "cover_address", lambda url: "http://here/cover.png")
+    product.select_source(RADIO)
+    facade.set_plain_playing(RADIO, name="Radio 2", art="https://logo.example/two.png",
+                             live="Band 182 - Song", artist="Band 182", title="Song")
+    meta = facade.now_metadata()
+    assert (meta["title"], meta["artistName"], meta["organization"]) == (
+        "Band 182 - Song", "", "Radio 2")
+    assert {a["url"] for a in meta["art"]} == {"https://logo.example/two.png"}
+    facade.set_plain_playing(RADIO, name="Radio 2", art="", live="")
+    meta = facade.now_metadata()
+    assert (meta["title"], meta["organization"], meta["art"]) == ("Radio 2", "Radio 2", [])
 
 
 # ---- radio -----------------------------------------------------------------

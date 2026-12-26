@@ -358,3 +358,38 @@ def test_each_tool_the_sound_goes_through_is_tried_once_and_what_came_of_it_kept
     assert found == {"ffmpeg": "failed: killed by SIGILL", "arecord": "ok: arecord: version 1.2.8 by Jaroslav",
                      "aplay": "missing"}
     assert admin.tools() == found
+
+
+def test_what_root_made_in_the_clone_is_given_back_to_its_owner(tmp_path, monkeypatch):
+    import os
+    import sys
+    import types
+    (tmp_path / ".git").mkdir()
+    for name in (".git/FETCH_HEAD", ".git/config", "README.md"):
+        (tmp_path / name).write_text("x")
+    root_made = {str(tmp_path / ".git" / "FETCH_HEAD"), str(tmp_path / "README.md")}
+    owners, given = {}, []
+
+    class Stat:
+        """The real one, owned by whom the test says."""
+        def __init__(self, real, uid):
+            self._real, self.st_uid = real, uid
+
+        def __getattr__(self, name):
+            return getattr(self._real, name)
+
+    real_stat, real_lstat = os.stat, os.lstat
+    monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
+    monkeypatch.setattr(os, "stat", lambda p, *a, **k: Stat(real_stat(p, *a, **k), 1000)
+                        if str(p) == str(tmp_path) else real_stat(p, *a, **k))
+    monkeypatch.setattr(os, "lstat", lambda p, *a, **k: Stat(
+        real_lstat(p, *a, **k), owners.get(str(p), 0 if str(p) in root_made else 1000)))
+    monkeypatch.setattr(os, "lchown", lambda p, uid, gid: (given.append(p), owners.update({p: uid})),
+                        raising=False)
+    monkeypatch.setitem(sys.modules, "pwd", types.SimpleNamespace(
+        getpwuid=lambda uid: types.SimpleNamespace(pw_uid=uid, pw_gid=uid, pw_name="owner")))
+    admin._give_back(str(tmp_path))
+    assert sorted(given) == sorted(root_made)
+    given.clear()
+    admin._give_back(str(tmp_path))
+    assert given == []

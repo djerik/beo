@@ -533,7 +533,7 @@ def test_a_cover_far_too_large_is_not_kept():
             recognition._get_bytes("https://covers.example/huge", limit=10)
 
 
-def test_the_app_and_other_products_get_the_product_s_copy_of_a_cover(monkeypatch):
+def test_the_app_gets_the_archive_s_cover_and_other_products_the_product_s_copy(monkeypatch):
     from beo.mozart import facade
     sent = []
     monkeypatch.setattr(facade.notifier, "send", lambda name, data: sent.append((name, data)))
@@ -543,9 +543,11 @@ def test_the_app_and_other_products_get_the_product_s_copy_of_a_cover(monkeypatc
     monkeypatch.setattr(facade, "cover_address", lambda url: given.get(url, url))
     facade.set_recognized(2, 3, {"title": "Song", "artist": "Band", "album": "Album",
                                  "cover": "https://img.example/c.jpg"})
-    assert sent[-1][1]["source"] == "classicsAdapter" and sent[-1][1]["art"] == []
+    # The app asks for a cover over https, which the product's copy is not on.
+    assert sent[-1][1]["source"] == "cd"
+    assert sent[-1][1]["art"][0]["url"] == "https://img.example/c.jpg"
     assert facade.disc_words(2, 3)[3] == ""
     given["https://img.example/c.jpg"] = "http://product/web/cover/c.jpg"
     facade.cover_kept()
-    assert sent[-1][1]["art"][0]["url"] == "http://product/web/cover/c.jpg"
+    assert sent[-1][1]["art"][0]["url"] == "https://img.example/c.jpg"
     assert facade.disc_words(2, 3)[3] == "http://product/web/cover/c.jpg"

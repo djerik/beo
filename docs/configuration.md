@@ -266,9 +266,10 @@ expected, since discs may have been changed.
 A cover is found in the Cover Art Archive, which passes each request on
 twice and takes seconds to answer, over https only. The product fetches it
 once, keeps it in `/var/lib/beo/covers` (`BEO_COVER_DIR`), the latest 200,
-and gives the app and the other products its own copy over plain http at
-`/web/cover/`. Until it is fetched no cover is shown; one that cannot be
-fetched is given at the archive's address. With the page switched off
+and gives the other products its own copy over plain http at `/web/cover/`.
+Until it is fetched they are shown no cover; one that cannot be fetched is
+given at the archive's address. The app is given the archive's address: it
+asks for a cover over https, which the product's copy is not served on. With the page switched off
 (`--web off`) the archive's address is always given. The installer puts Shazam's library in
 `/opt/beo/recognition` whether the setting is on or not; nothing is sent
 until it is.
