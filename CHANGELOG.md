@@ -38,6 +38,12 @@ the application share one version.
 - **The update failed with "Permission denied" on `.git`.** A git run with
   sudo in the clone left files only root could write. The update gives them
   back to the clone's owner before it fetches.
+- **The CD did not start after the radio.** Choosing the discs after the
+  machine's radio sent the key for the CD and then asked the machine for the
+  radio's sound for the link room, from what the machine had said last. The
+  machine showed the disc but left it standing still, with nothing on the
+  digital output, until it was put in standby. The sound is now asked for from
+  the source just chosen.
 - **The About page in the app was empty.** The network answer lacked what
   the page reads, which threw inside the app and left every row out. It now
   says which interface is in use and its address, so the page shows the IP

@@ -155,12 +155,13 @@ class MlBridge(facade.MlBackend):
             if skip > 0:
                 skip -= 1
                 continue
+            wanted = self._wanted_source()
             try:
                 src = self.player.distributed_source(
-                    timeout=1.5, master=self.player.master_of(self._own_source()))
+                    timeout=1.5, master=self.player.master_of(wanted))
             except Exception:      # noqa: BLE001
                 continue
-            if src == self._own_source():
+            if src == wanted:
                 backoff = 1
                 continue
             if src is None:
@@ -172,7 +173,7 @@ class MlBridge(facade.MlBackend):
                 backoff = 1
             log.warning("the machine distributes %s while listeners wait — sending the link-room request",
                         "nothing" if src == 0 else ("%02x" % src if src is not None else "? (no answer)"))
-            self.player.request_distribution(self._own_source())
+            self.player.request_distribution(wanted)
 
     # ---- volume ---------------------------------------------------------
     def _own_source(self) -> int:
@@ -541,8 +542,19 @@ class MlBridge(facade.MlBackend):
         self._log_result(self._switching, "select_source(%s)" % source.key)
 
     def request_audio(self) -> bool:
-        self.player.request_distribution(self._own_source())
+        self.player.request_distribution(self._wanted_source())
         return True
+
+    def _wanted_source(self) -> int:
+        """The source the product has just chosen, which the machine may not
+        have said it is on yet: asked for the one it said last, the machine
+        hands that one to the link room and leaves the disc chosen a moment
+        before standing still."""
+        slot = facade._active.get("source")
+        if slot is None:
+            return self.profile.main.code
+        source = self.profile.source(slot)
+        return source.code if source is not None else self._own_source()
 
     # ---- link rooms --------------------------------------------------------
     def link_rooms(self) -> dict:

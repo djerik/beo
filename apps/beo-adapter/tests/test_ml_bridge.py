@@ -572,3 +572,22 @@ def test_the_disc_the_machine_goes_on_with_does_not_take_over_from_an_own_source
     fake.inject(status(3, 5, 0x02, 0x20))
     assert wait(lambda: facade._active["source"] is None and facade._active["track"] == 5)
     br.close()
+
+
+def test_the_discs_chosen_after_the_radio_are_asked_for_before_the_machine_says_so(monkeypatch):
+    monkeypatch.setattr(facade, "_active", dict(facade._active, source="RADIO", state="started"))
+    monkeypatch.setattr(facade, "_power", {"value": "on"})
+    fake = Fake()
+    br = MlBridge(BS9000, transport=fake, source_center=False)
+    br.start()
+    fake.inject(radio_status())
+    assert wait(lambda: br.player.state.source == 0x6F)
+    # the app chooses the discs: the key goes out, and the sound is asked for
+    # at once, before the machine has said it is on them
+    facade._active["source"] = None
+    br.wake()
+    br.request_audio()
+    assert wait(lambda: any(t.body[7:8] == bytes([0x45]) for t in fake.sent))
+    asked = [t.body.hex() for t in fake.sent if t.body[7:8] == bytes([0x45])]
+    assert asked == ["c106010b000000450701028d0002010000"]
+    br.close()
