@@ -14,6 +14,7 @@ from beo.mozart import facade                           # noqa: E402
 from beo.masterlink.profiles import BS9000                        # noqa: E402
 from beo_adapter.ml_bridge import MlBridge                        # noqa: E402
 from beo_adapter.classics_adapter_profile import ClassicsAdapterProfile     # noqa: E402
+from beo_adapter import radio                                     # noqa: E402
 
 import pytest                                              # noqa: E402
 
@@ -666,6 +667,64 @@ def test_a_machine_on_the_network_source_is_switched_off_for_an_own_source(monke
     monkeypatch.setattr(br.player, "standby", standby)
     br.switch_off_beside()
     assert asked == ["standby"] and br.source_center.active is None
+
+
+def test_the_machine_s_radio_chosen_after_an_own_source_plays_and_is_the_product_s(
+        monkeypatch, tmp_path):
+    from beo_adapter import own_sources
+    from beo_adapter.own_sources import OwnSource, OwnSources
+
+    class RadioFake(Fake):
+        def send(self, tg):
+            self.sent.append(tg)
+            k = decode_beo4(tg)
+            if k and k[0] == Beo4.RADIO:
+                self.inject(radio_status())
+
+    own = {own_sources.RADIO: OwnSource(own_sources.RADIO, "Internet radio", "", own_sources.NONE)}
+    profile = ClassicsAdapterProfile()
+    profile.plain_sources = tuple(profile.plain_sources) + tuple(own_sources.plain_sources(own))
+    facade._apply_profile(profile)
+    monkeypatch.setattr(facade, "_active", dict(facade._active, source=None, state="started"))
+    monkeypatch.setattr(facade, "_power", {"value": "on"})
+    monkeypatch.setattr(facade, "_plain_playing", {})
+    monkeypatch.setattr(facade, "_beolink_in", None)
+    monkeypatch.setattr(facade.notifier, "send", lambda *a: None)
+    monkeypatch.setattr(facade, "own_bus_source", facade.own_bus_source)
+    monkeypatch.setattr(facade, "own_unrouted", facade.own_unrouted)
+    gone = []
+    monkeypatch.setattr(facade, "go_standby", lambda from_app=True: gone.append(from_app))
+    fake = RadioFake()
+    br = MlBridge(BS9000, transport=fake, source_center=False)
+    br.start()
+    product = OwnSources(br, own, stations=radio.Stations(str(tmp_path / "radio.json")))
+    monkeypatch.setattr(facade, "_ml", product)
+    try:
+        fake.inject(status(3, 4, 0x02, 0x2A))
+        assert wait(br.machine_on)
+        # the internet radio switches the machine off and the product stays on
+        assert facade.activate_source(facade.plain_source(own_sources.RADIO).item_id)
+        assert wait(lambda: any(t.body[7:8] == bytes([0x11]) for t in fake.sent))
+        fake.inject(status(3, 4, 0x06, 0x2A))
+        assert wait(lambda: not br.machine_on())
+        time.sleep(0.1)
+        assert gone == [] and product.active == own_sources.RADIO
+        # the machine's radio: its key goes out, the own source stops, and
+        # the radio is what the product plays once the machine says so
+        assert facade.activate_source(facade.plain_source("RADIO").item_id)
+        assert wait(lambda: any(t.body[-2:] == bytes([0x6F, Beo4.RADIO]) for t in fake.sent))
+        assert wait(lambda: br.player.state.source == 0x6F)
+        assert wait(lambda: product.active is None)
+        assert facade._active["source"] == "RADIO" and facade._power["value"] == "on"
+        assert facade.own_unrouted() is False
+        product.request_audio()
+        assert wait(lambda: fake.sent[-1].body.hex() == "c106010b000000450701026f0002010000")
+        # the machine switched off now switches the product off with it
+        fake.inject(status(3, 4, 0x06, 0x2A))
+        assert wait(lambda: gone == [False])
+    finally:
+        product._stop.set()
+        br.close()
 
 
 def test_the_discs_chosen_after_the_radio_are_asked_for_before_the_machine_says_so(monkeypatch):
