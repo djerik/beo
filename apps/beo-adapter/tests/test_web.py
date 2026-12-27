@@ -2,6 +2,7 @@
 by the stream the product receives, and only while somebody listens."""
 import io
 import json
+import logging
 import queue
 import time
 
@@ -658,6 +659,41 @@ def test_a_kept_cover_is_served_and_nothing_else_from_its_folder(tmp_path):
     assert get(s, "/web/cover/other.txt").status == 404
     assert get(s, "/web/cover/../recognition.json").status == 404
     assert get(s, "/web/cover/0123456789abcdef0123.jpg").status == 404
+
+
+def test_who_is_given_the_copy_of_a_cover_is_changed_from_the_page(monkeypatch, tmp_path):
+    from beo.mozart import facade
+    monkeypatch.setattr(facade, "COVERS_FILE", str(tmp_path / "covers"))
+    monkeypatch.delenv("BEO_COVERS", raising=False)
+    monkeypatch.setattr(facade.notifier, "send", lambda name, data: None)
+    s, _ = stream()
+    assert json.loads(get(s, "/web/covers").wfile.getvalue()) == {
+        "app": "origin", "remote": "origin", "listeners": "origin"}
+    r = Request("/web/covers")
+    r.command, r.body = "POST", json.dumps({"remote": "copy"}).encode()
+    s.serve(r, "/web/covers")
+    assert r.status == 200 and json.loads(r.wfile.getvalue())["remote"] == "copy"
+    assert json.loads(get(s, "/web/covers").wfile.getvalue())["remote"] == "copy"
+    for body in ({"remote": "http"}, ["remote"], "x"):
+        bad = Request("/web/covers")
+        bad.command, bad.body = "POST", json.dumps(body).encode()
+        s.serve(bad, "/web/covers")
+        assert bad.status == 400
+    assert facade.covers()["remote"] == "copy"
+
+
+def test_each_fetch_of_a_kept_cover_says_who_fetched_it_and_how_soon(tmp_path, caplog):
+    from beo_adapter.recognition import Covers
+    s, _ = stream()
+    s.covers = Covers(folder=str(tmp_path), get=lambda url: b"\xff\xd8picture")
+    url = "https://covers.example/front"
+    assert s.covers.fetch(url)
+    r = Request("/web/cover/" + Covers.name(url))
+    r.client_address = ("192.0.2.20", 50000)
+    with caplog.at_level(logging.INFO, logger="beo-adapter.web"):
+        s.serve(r, r.path)
+    assert r.status == 200
+    assert any("fetched by 192.0.2.20" in m and " s after it was kept" in m for m in caplog.messages)
 
 
 def test_the_own_sources_and_the_stations_are_set_from_the_page(tmp_path, monkeypatch):

@@ -14,6 +14,12 @@ the application share one version.
   5 seconds, as a digital input does with nothing coming in, the log and the
   support file say that no sound comes in on that input, and again when it
   comes back.
+- **Who is given the product's copy of a cover, experimental.** `BEO_COVERS`
+  and a setting on the page choose, for the app, remotes and the products
+  playing along, whether a cover or logo is given at the address it was found
+  at or as the product's copy over http, and the log says when and by whom
+  the copy is fetched. It is there to find out which of them show the copy
+  and how much sooner.
 
 ### Changed
 
@@ -53,7 +59,10 @@ the application share one version.
   only, and the microphones as Off.
 - **A disc's cover did not show in the app.** The app asks for a cover over
   https, and was given the product's copy, which is served over http only. It
-  is given the archive's address again; the other products keep the copy.
+  is given the archive's address again.
+- **A disc's cover did not show on the products playing along.** They were
+  given the product's copy over http and showed none. Every receiver is now
+  given the archive's address, unless `BEO_COVERS` says otherwise.
 - **Internet radio gave way to the CD after a few seconds.** A source of the
   product's own that does not go into the machine left the machine's disc
   playing, and the machine's next word about it took the product back to the

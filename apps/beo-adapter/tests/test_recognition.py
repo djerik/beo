@@ -1,5 +1,7 @@
 import struct
 
+import pytest
+
 from beo.networklink.fps import FORMAT_44100
 
 from beo_adapter import recognition
@@ -533,21 +535,54 @@ def test_a_cover_far_too_large_is_not_kept():
             recognition._get_bytes("https://covers.example/huge", limit=10)
 
 
-def test_the_app_gets_the_archive_s_cover_and_other_products_the_product_s_copy(monkeypatch):
+def test_a_cover_is_given_where_it_was_found_unless_a_receiver_is_given_the_copy(
+        monkeypatch, tmp_path):
     from beo.mozart import facade
     sent = []
     monkeypatch.setattr(facade.notifier, "send", lambda name, data: sent.append((name, data)))
+    monkeypatch.setattr(facade, "COVERS_FILE", str(tmp_path / "covers"))
+    monkeypatch.delenv("BEO_COVERS", raising=False)
     monkeypatch.setattr(facade, "_recognized", {})
     monkeypatch.setattr(facade, "_active", dict(facade._active, cd=2, track=3, source=None))
     given = {"https://img.example/c.jpg": ""}
     monkeypatch.setattr(facade, "cover_address", lambda url: given.get(url, url))
     facade.set_recognized(2, 3, {"title": "Song", "artist": "Band", "album": "Album",
                                  "cover": "https://img.example/c.jpg"})
-    # The app asks for a cover over https, which the product's copy is not on.
     assert sent[-1][1]["source"] == "cd"
     assert sent[-1][1]["art"][0]["url"] == "https://img.example/c.jpg"
-    assert facade.disc_words(2, 3)[3] == ""
+    assert facade.disc_words(2, 3)[3] == "https://img.example/c.jpg"
+    facade.set_covers({"listeners": "copy"})
+    assert facade.disc_words(2, 3)[3] == "", "no cover while the copy is fetched"
+    assert facade.disc_words(2, 3, "remote")[3] == "https://img.example/c.jpg"
     given["https://img.example/c.jpg"] = "http://product/web/cover/c.jpg"
     facade.cover_kept()
     assert sent[-1][1]["art"][0]["url"] == "https://img.example/c.jpg"
     assert facade.disc_words(2, 3)[3] == "http://product/web/cover/c.jpg"
+    facade.set_covers({"app": "copy"})
+    assert sent[-1][1]["art"][0]["url"] == "http://product/web/cover/c.jpg", \
+        "the app is told at once"
+
+
+def test_who_is_given_the_copy_is_read_from_the_page_s_choice_then_the_configuration(
+        monkeypatch, tmp_path):
+    from beo.mozart import facade
+    assert facade.parse_covers("") == {"app": "origin", "remote": "origin", "listeners": "origin"}
+    assert facade.parse_covers(" Listeners:COPY ; remote:origin") == {
+        "app": "origin", "remote": "origin", "listeners": "copy"}
+    for bad in ("app", "app:http", "speaker:copy"):
+        with pytest.raises(ValueError):
+            facade.parse_covers(bad)
+    kept = tmp_path / "covers"
+    monkeypatch.setattr(facade, "COVERS_FILE", str(kept))
+    monkeypatch.setattr(facade.notifier, "send", lambda name, data: None)
+    monkeypatch.setenv("BEO_COVERS", "remote:copy")
+    assert facade.covers()["remote"] == "copy"
+    monkeypatch.setenv("BEO_COVERS", "remote:sideways")
+    assert facade.covers()["remote"] == "origin", "a wrong setting gives the address it was found at"
+    facade.set_covers({"app": "copy"})
+    assert kept.read_text().strip() == "app:copy,remote:origin,listeners:origin"
+    monkeypatch.setenv("BEO_COVERS", "listeners:copy")
+    assert facade.covers() == {"app": "copy", "remote": "origin", "listeners": "origin"}
+    with pytest.raises(ValueError):
+        facade.set_covers({"app": "maybe"})
+    assert facade.covers()["app"] == "copy"

@@ -537,7 +537,7 @@ class BeolinkOut:
         plain = facade.plain_source(facade._active.get("source"))
         if plain is not None:
             told = facade.plain_playing(plain.slot)
-            art = facade.cover_address(told["art"]) if told.get("art") else ""
+            art = facade.cover_for("listeners", told.get("art", ""))
             return NowPlaying(name=told.get("name") or self.name,
                               live_description=told.get("live") or plain.name,
                               image_url=art, image_size="large" if art else "",

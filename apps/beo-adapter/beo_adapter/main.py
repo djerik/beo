@@ -192,7 +192,7 @@ def main(argv=None) -> int:
 
     from beo.mozart import facade
     from beo.mozart.profile import mozart_type
-    from .machines import LINK_ROOM, NoMachine, on_the_bus, profile_for, sources_for
+    from .machines import LINK_ROOM, NoMachine, on_the_bus, profile_for
     from .ml_bridge import INTERFACES
     from .icons import icon_for
 

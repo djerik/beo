@@ -297,6 +297,16 @@ details.more .field { margin-top: 14px; }
   <label class="field" data-t="displayScroll">Text wider than the display</label>
   <div class="seg" id="displayScroll"><button data-v="off" data-t="scrollOff">Still</button><button data-v="slow" data-t="scrollSlow">Slow</button><button data-v="normal" data-t="scrollNormal">Normal</button><button data-v="fast" data-t="scrollFast">Fast</button></div>
 </section>
+<section id="covers-row" hidden>
+  <h2 data-t="coversTitle">Covers (experimental)</h2>
+  <p class="hint" data-t="coversHint">Which address each is given a cover or logo under. The product's copy is plain http and comes sooner; the app shows only https. Each fetch of the copy is logged.</p>
+  <label class="field" data-t="covers_app">The app</label>
+  <div class="seg" data-cover="app"><button data-v="origin" data-t="coversOrigin">Where it was found</button><button data-v="copy" data-t="coversCopy">The product's copy</button></div>
+  <label class="field" data-t="covers_remote">Remotes</label>
+  <div class="seg" data-cover="remote"><button data-v="origin" data-t="coversOrigin">Where it was found</button><button data-v="copy" data-t="coversCopy">The product's copy</button></div>
+  <label class="field" data-t="covers_listeners">Products listening</label>
+  <div class="seg" data-cover="listeners"><button data-v="origin" data-t="coversOrigin">Where it was found</button><button data-v="copy" data-t="coversCopy">The product's copy</button></div>
+</section>
 <section id="remotes-section" hidden>
   <h2 data-t="remotes">Beoremote One</h2>
   <div id="remotes-list"></div>
@@ -401,6 +411,10 @@ const TEXT = {
     displayPlaceHint: "Only the disc and track, or the station.",
     displayScroll: "Text wider than the display", scrollOff: "Still", scrollSlow: "Slow",
     scrollNormal: "Normal", scrollFast: "Fast",
+    coversTitle: "Covers (experimental)",
+    coversHint: "Which address each is given a cover or logo under. The product's copy is plain http and comes sooner; the app shows only https. Each fetch of the copy is logged.",
+    covers_app: "The app", covers_remote: "Remotes", covers_listeners: "Products listening",
+    coversOrigin: "Where it was found", coversCopy: "The product's copy",
     recMissing: "Not installed on this product.",
     tabNow: "Playing", tabPeers: "Products", tabUpdate: "Update", tabSupport: "Support",
     thisProduct: "This product", name: "Name", productType: "Product type",
@@ -512,6 +526,10 @@ const TEXT = {
     displayPlaceHint: "Kun disk og spor, eller stationen.",
     displayScroll: "Tekst bredere end displayet", scrollOff: "Stille", scrollSlow: "Langsom",
     scrollNormal: "Normal", scrollFast: "Hurtig",
+    coversTitle: "Covers (eksperimentelt)",
+    coversHint: "Hvilken adresse hver får et cover eller logo på. Produktets kopi er ren http og kommer hurtigere; appen viser kun https. Hver hentning af kopien logges.",
+    covers_app: "Appen", covers_remote: "Fjernbetjeninger", covers_listeners: "Produkter, der lytter",
+    coversOrigin: "Hvor det blev fundet", coversCopy: "Produktets kopi",
     recMissing: "Ikke installeret på dette produkt.",
     tabNow: "Spiller", tabPeers: "Produkter", tabUpdate: "Opdatering", tabSupport: "Support",
     thisProduct: "Dette produkt", name: "Navn", productType: "Produkttype",
@@ -611,7 +629,7 @@ const s = { state: "idle", power: "on", meta: null, vol: null, peers: [], discs:
             // against the state.
             listeners: [], playOn: [], expanding: null,
             playing: null, sourceState: "", sourceVol: null, progress: 0, sources: [],
-            recognition: null, remotes: null,
+            recognition: null, remotes: null, covers: null,
             display: null,
             // The volume of each speaker that plays along, asked of the speaker.
             peerVol: {} };
@@ -790,6 +808,28 @@ function renderDisplay() {
   document.querySelectorAll("#displayScroll button").forEach(b => b.classList.toggle("on", b.dataset.v === d.scroll));
   $("display-hint").textContent = d.text === "place" ? T.displayPlaceHint : T.displayFullHint;
 }
+async function loadCovers() {
+  const c = await fetch("covers").then(r => r.ok ? r.json() : null).catch(() => null);
+  if (c) { s.covers = c; render(); }
+}
+function setCover(receiver, how) {
+  s.covers = Object.assign({}, s.covers, { [receiver]: how });
+  render();
+  return fetch("covers", { method: "POST", headers: { "Content-Type": "application/json" },
+                           body: JSON.stringify({ [receiver]: how }) })
+    .then(r => r.json()).then(c => { s.covers = c; render(); })
+    .catch(() => loadCovers());
+}
+document.querySelectorAll("[data-cover] button").forEach(b => {
+  b.onclick = () => setCover(b.parentNode.dataset.cover, b.dataset.v);
+});
+function renderCovers() {
+  const c = s.covers;
+  $("covers-row").hidden = !c;
+  if (!c) return;
+  document.querySelectorAll("[data-cover] button").forEach(b =>
+    b.classList.toggle("on", c[b.parentNode.dataset.cover] === b.dataset.v));
+}
 async function loadRemotes() {
   const r = await fetch("remotes").then(r => r.ok ? r.json() : null).catch(() => null);
   s.remotes = r; renderRemotes();
@@ -822,6 +862,7 @@ function renderRemotes() {
 $("remote-pair").onclick = () => post("remotes/pair").then(loadRemotes);
 function renderSettings() {
   renderDisplay();
+  renderCovers();
   const r = s.recognition;
   $("recognition-row").hidden = !r;
   if (!r) return;
@@ -1147,7 +1188,7 @@ function show(v) {
 document.querySelectorAll("#tabs button").forEach(b => { b.onclick = () => show(b.dataset.v); });
 // What is shown on a tab that is open is asked for again: it changes without a word.
 setInterval(() => {
-  if (view === "settings") { recognition(); loadRemotes(); }
+  if (view === "settings") { recognition(); loadCovers(); loadRemotes(); }
   if (view === "support") loadSupport();
   if (view === "update" && updating) loadUpdate();
 }, 5000);

@@ -264,13 +264,23 @@ a single snippet; after the product was switched off that is only taken as
 expected, since discs may have been changed.
 
 A cover is found in the Cover Art Archive, which passes each request on
-twice and takes seconds to answer, over https only. The product fetches it
-once, keeps it in `/var/lib/beo/covers` (`BEO_COVER_DIR`), the latest 200,
-and gives the other products its own copy over plain http at `/web/cover/`.
-Until it is fetched they are shown no cover; one that cannot be fetched is
-given at the archive's address. The app is given the archive's address: it
-asks for a cover over https, which the product's copy is not served on. With the page switched off
-(`--web off`) the archive's address is always given. The installer puts Shazam's library in
+twice and takes seconds to answer, over https only. Every receiver is given
+the archive's address, and a station's logo where the station has it.
+
+`BEO_COVERS` is experimental: it gives a receiver the product's own copy
+instead, kept in `/var/lib/beo/covers` (`BEO_COVER_DIR`), the latest 200, and
+served over plain http at `/web/cover/`. The receivers are `app`, `remote` (a
+remote reading what plays, such as Beoremote Halo) and `listeners` (products
+playing along), each `origin` or `copy`, for example
+`BEO_COVERS=listeners:copy,remote:copy`. It is there to find out which of
+them show a picture over http and how much sooner it comes: until the copy is
+fetched a receiver given it is shown no cover, and one that cannot be fetched
+is given at the archive's address. The app asks for pictures over https only,
+so it shows no copy. The log says each time the copy is fetched, by whom and
+how long after it was kept. The page sets it under Settings, at once; that
+choice is kept in `/etc/beo/covers` (`BEO_COVERS_FILE`) and goes before
+`BEO_COVERS`. With the page switched off (`--web off`) the archive's address
+is always given. The installer puts Shazam's library in
 `/opt/beo/recognition` whether the setting is on or not; nothing is sent
 until it is.
 

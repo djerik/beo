@@ -1070,9 +1070,73 @@ OUR_TRANSPORT = "wired"
 # and cover once the release is known. Nothing here is guessed.
 _recognized = {}
 
-# The address a cover is given under, from the address it was found at: the
-# product's own copy once it has one, "" while it is being fetched.
+# The address the product's own copy of a cover is given under, from the
+# address it was found at: "" while it is being fetched, and the address
+# itself when there is no copy.
 cover_address = lambda url: url
+
+# Who is given the product's copy of a picture over http ("copy") and who the
+# address it was found at ("origin"), by receiver: the app, a remote reading
+# BeoZone, and the products listening. Experimental: it is there to find out
+# which of them show a picture over http, and how much sooner it comes. The
+# app fetches pictures over https only. Kept like recognition: the page's
+# choice outlives a restart and goes before BEO_COVERS.
+COVER_RECEIVERS = ("app", "remote", "listeners")
+COVERS_FILE = os.environ.get("BEO_COVERS_FILE", "/etc/beo/covers")
+
+
+def parse_covers(text):
+    """{receiver: "origin"|"copy"} from "app:copy,listeners:origin", every
+    receiver not named at origin. ValueError for anything else."""
+    chosen = {r: "origin" for r in COVER_RECEIVERS}
+    for part in str(text or "").replace(";", ",").split(","):
+        if not part.strip():
+            continue
+        receiver, _, how = part.partition(":")
+        receiver, how = receiver.strip().lower(), how.strip().lower()
+        if receiver not in COVER_RECEIVERS or how not in ("origin", "copy"):
+            raise ValueError("%r is not receiver:origin or receiver:copy" % part.strip())
+        chosen[receiver] = how
+    return chosen
+
+
+def _covers_text(chosen):
+    return ",".join("%s:%s" % (r, chosen[r]) for r in COVER_RECEIVERS)
+
+
+def covers():
+    """Who is given what: the page's choice, else the configuration's."""
+    try:
+        with open(COVERS_FILE, encoding="utf-8") as f:
+            return parse_covers(f.read())
+    except (OSError, ValueError):
+        pass
+    try:
+        return parse_covers(os.environ.get("BEO_COVERS", ""))
+    except ValueError as e:
+        log.warning("BEO_COVERS: %s; every receiver gets the address a picture was found at", e)
+        return parse_covers("")
+
+
+def set_covers(chosen):
+    """Change who is given what now, and keep the choice."""
+    chosen = parse_covers(_covers_text(dict(parse_covers(""), **{
+        r: str(v).strip().lower() for r, v in dict(chosen).items()})))
+    try:
+        with open(COVERS_FILE, "w", encoding="utf-8") as f:
+            f.write(_covers_text(chosen) + "\n")
+    except OSError as e:
+        log.warning("     -> the covers setting is not kept across a restart (%s)", e)
+    log.info("     -> covers: %s", _covers_text(chosen))
+    notifier.send("WebSocketEventPlaybackMetadata", now_metadata())
+    return chosen
+
+
+def cover_for(receiver, url):
+    """The address a receiver is given a picture under."""
+    if not url:
+        return ""
+    return cover_address(url) if covers().get(receiver) == "copy" else url
 
 
 def own_address(path):
@@ -1171,9 +1235,7 @@ def cd_metadata(cd, track):
     if heard:
         track_title = " – ".join(x for x in (heard.get("artist"), heard.get("title")) if x)
         artist, album = heard.get("artist") or artist, heard.get("album") or album
-        # The archive's own address: the app asks for a cover over https,
-        # which the product's copy is not served on.
-        cover = heard.get("cover") or ""
+        cover = cover_for("app", heard.get("cover") or "")
         if cover:
             # The app draws its own disc for a source named classicsAdapter
             # and shows the cover for any other (docs/app-protocol.md §7).
@@ -1232,11 +1294,9 @@ def now_metadata():
     if plain is not None and plain.kind == "netRadio":
         # A station as the app shows one: what it says plays now as the title
         # and its name under it, which the app takes from the organization
-        # when there is no artist. The logo is the station's own address: the
-        # app asks for a radio's pictures over https, which the copy here is
-        # not served on.
+        # when there is no artist.
         name = told.get("name") or plain.name
-        logo = told.get("art", "")
+        logo = cover_for("app", told.get("art", ""))
         meta.update(albumName=name, artistName="", organization=name,
                     title=told.get("live") or name,
                     track=0, trackCount=0, id=0,
@@ -1244,7 +1304,7 @@ def now_metadata():
                           "url": logo} for key, size in _art_sizes(plain)] if logo else [],
                     source=plain.kind, sourceInternalId=plain.slot.lower(), uri="")
         return meta
-    art = cover_address(told.get("art", "")) if told.get("art") else ""
+    art = cover_for("app", told.get("art", ""))
     meta.update(albumName=told.get("name", "") if told.get("live") else "",
                 artistName=told.get("artist", ""),
                 title=_without_digits(told.get("title", "")) or told.get("name")
@@ -1494,7 +1554,7 @@ SOURCE_NAMES = {}
 DISC_LABEL = "artist"
 
 
-def disc_words(cd, track):
+def disc_words(cd, track, receiver="listeners"):
     """(name, artist, album, cover) of a disc's track, for other products."""
     heard = recognized(cd, track) or {}
     label = f"CD {cd}" if cd else ""
@@ -1502,7 +1562,7 @@ def disc_words(cd, track):
             heard.get("artist") or (label if DISC_LABEL in ("artist", "both") else ""),
             heard.get("album") or (label if DISC_LABEL == "album"
                                    else f"Track {track}" if DISC_LABEL == "both" and track else ""),
-            cover_address(heard.get("cover") or ""))
+            cover_for(receiver, heard.get("cover") or ""))
 
 
 def disc_station(cd, track):

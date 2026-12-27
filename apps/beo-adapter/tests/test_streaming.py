@@ -137,6 +137,16 @@ def test_listeners_are_told_the_disc_s_track_as_a_track(out, monkeypatch):
     assert out.role.now_playing.name == "Track 6"
 
 
+def test_listeners_are_given_the_cover_where_it_was_found(out, monkeypatch):
+    """A product shows a picture it can fetch over https, as the app does."""
+    monkeypatch.setattr(facade, "_active", {"cd": 2, "track": 5, "progress": 0, "state": "started",
+                                            "source": None})
+    monkeypatch.setattr(facade, "_recognized", {(2, 5): {
+        "title": "Song", "artist": "Band", "album": "Album", "cover": "https://img.example/c.jpg"}})
+    out.progress()
+    assert out.role.now_playing.image_url == "https://img.example/c.jpg"
+
+
 @pytest.mark.parametrize("label, artist, album", [("album", "", "CD 2"), ("none", "", "")])
 def test_where_an_unnamed_disc_goes_is_a_setting(out, monkeypatch, label, artist, album):
     monkeypatch.setattr(facade, "_active", {"cd": 2, "track": 5, "progress": 0, "state": "started"})

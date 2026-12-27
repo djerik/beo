@@ -198,7 +198,7 @@ class BeoNotify:
         if playing == "NOW_PLAYING_STORED_MUSIC":
             cd, track = facade._active["cd"], facade._active["track"]
             item = f"cd{cd}-{track}"
-            name, artist, album, cover = facade.disc_words(cd, track)
+            name, artist, album, cover = facade.disc_words(cd, track, "remote")
             images = ([{"url": cover, "size": "large", "mediatype": "image/jpeg"}]
                       if cover else [])
             now_playing = {"name": name,
@@ -220,7 +220,7 @@ class BeoNotify:
             item = facade._active["source"].lower()
             plain = facade.plain_source(facade._active["source"])
             told = facade.plain_playing(plain.slot)
-            art = facade.cover_address(told.get("art", "")) if told.get("art") else ""
+            art = facade.cover_for("remote", told.get("art", ""))
             now_playing = {"name": told.get("name") or plain.name, "genre": "", "country": "",
                            "languages": "",
                            "image": [{"url": art, "size": "large", "mediatype": "image/jpeg"}]

@@ -34,7 +34,12 @@
                    switch it now; the choice is kept.
     /web/cover/<name>.jpg
                    a cover the product keeps, the address it gives the app
-                   and other products for it.
+                   and other products for it. Each fetch is logged with who
+                   fetched it and how long after it was kept.
+    /web/covers    GET who is given the product's copy of a picture and who
+                   the address it was found at, {app, remote, listeners:
+                   origin|copy}, and POST any of them to change it now; the
+                   choice is kept.
     /web/display   GET what the machine's display is sent, {text: full|place,
                    scroll: off|slow|normal|fast, available}, and POST either
                    or both to change it now; the choice is kept.
@@ -484,6 +489,7 @@ class WebStream:
             "ptp": clock.status() if hasattr(clock, "status") else None,
             "configuration": configuration,
             "recognition": facade.recognition(),
+            "covers": facade.covers(),
             "tools": admin.tools(),
             "restartPending": self.restarter.pending,
         }
@@ -765,6 +771,16 @@ class WebStream:
                     return _send(request, 400, "text/plain", b"")
                 return _send(request, 200, "application/json",
                              json.dumps(facade.set_recognition(wanted)).encode())
+            if name == "covers":
+                from beo.mozart import facade
+                try:
+                    wanted = json.loads(getattr(request, "body", b"") or b"{}")
+                    if not isinstance(wanted, dict):
+                        raise ValueError(wanted)
+                    chosen = facade.set_covers(wanted)
+                except (ValueError, AttributeError):
+                    return _send(request, 400, "text/plain", b"")
+                return _send(request, 200, "application/json", json.dumps(chosen).encode())
             if name == "display":
                 from beo.mozart import facade
                 try:
@@ -847,7 +863,15 @@ class WebStream:
             return _send(request, 200, "application/json", json.dumps(self.status()).encode())
         if name.startswith("cover/"):
             found = self.covers.path(name[len("cover/"):]) if self.covers is not None else None
+            if found is not None:
+                since = self.covers.since_kept(name[len("cover/"):])
+                log.info("cover %s fetched by %s, %s after it was kept", name[len("cover/"):],
+                         (getattr(request, "client_address", None) or ("?",))[0],
+                         "%.1f s" % since if since is not None else "longer than the product has run")
             return _serve_cover(request, found)
+        if name == "covers":
+            from beo.mozart import facade
+            return _send(request, 200, "application/json", json.dumps(facade.covers()).encode())
         if name == "play-on":
             from beo.mozart import facade
             return _send(request, 200, "application/json",

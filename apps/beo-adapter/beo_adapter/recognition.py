@@ -186,6 +186,13 @@ class Covers:
         self._lock = threading.Lock()
         self._fetching: set = set()
         self._failed: set = set()
+        self._kept_at: dict = {}
+
+    def since_kept(self, name: str) -> Optional[float]:
+        """Seconds since a cover was kept, None for one kept before the
+        product started."""
+        at = self._kept_at.get(name)
+        return None if at is None else time.monotonic() - at
 
     @staticmethod
     def name(url: str) -> str:
@@ -254,6 +261,7 @@ class Covers:
         except OSError as e:
             log.warning("recognition: a cover could not be kept in %s: %s", self.folder, e)
             return False
+        self._kept_at[self.name(url)] = time.monotonic()
         log.info("recognition: cover kept, %d bytes in %.1f s", len(data), time.monotonic() - start)
         self._prune()
         return True
