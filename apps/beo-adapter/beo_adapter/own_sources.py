@@ -293,14 +293,9 @@ class OwnSources:
         with self._lock:
             self._stop_feed()
             self.active = None
-        if (source.bus == NONE and facade._active.get("source") is None
-                and facade._active.get("state") == "started" and facade._power.get("value") == "on"):
-            # The machine is not told of a source that does not go into it:
-            # its disc would play on beside this one.
-            try:
-                self.inner.press("stop")
-            except Exception as e:      # noqa: BLE001
-                log.warning("the machine's disc could not be stopped: %s", e)
+        # Asked of the machine, not of what the product shows: the app's
+        # choice is shown before this runs.
+        off_beside = source.bus == NONE and getattr(self.inner, "machine_on", lambda: False)()
         if slot == RADIO:
             self._told_station()
         # Said before it counts as ours, so that the watch does not take the
@@ -308,6 +303,13 @@ class OwnSources:
         facade.apply_ml_source(slot)
         with self._lock:
             self.active, self.paused = slot, False
+        if off_beside:
+            # A source that does not go into the machine leaves it unused;
+            # its standby, once this counts as ours, leaves the product on.
+            try:
+                self.inner.switch_off_beside()
+            except Exception as e:      # noqa: BLE001
+                log.warning("the machine could not be switched off: %s", e)
         if source.bus in CENTER_ROUTES and facade._beolink_in is not None:
             # The machine's input from the Source Center is the product's own now.
             try:

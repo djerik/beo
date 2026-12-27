@@ -65,6 +65,14 @@ class Machine:
     def wake(self):
         self.done.append(("wake",))
 
+    on = False
+
+    def machine_on(self):
+        return self.on
+
+    def switch_off_beside(self):
+        self.done.append(("off beside",))
+
     def network_source_started(self, title, secondary="", offered="N.MUSIC"):
         self.done.append(("network", title, offered))
         return True
@@ -157,19 +165,25 @@ def test_choosing_an_own_source_plays_it_and_another_goes_to_the_machine(product
     assert product.inner.done[-1] == ("select", "CD")
 
 
-def test_a_source_not_played_into_the_machine_stops_the_disc_the_machine_plays(product):
+def test_a_source_not_played_into_the_machine_switches_the_machine_off(product, monkeypatch):
     product.own[RADIO] = OwnSource(RADIO, "Radio", "", own_sources.NONE)
+    product.inner.on = True
+    seen = []
+    product.inner.switch_off_beside = lambda: seen.append(product.active)
+    # chosen in the app: shown at once, played on the bus side in a thread
+    monkeypatch.setattr(facade, "_ml", product)
     facade._active.update(source=None, state="started")
     facade._power["value"] = "on"
-    product.select_source(RADIO)
-    assert ("press", "stop") in product.inner.done
-    # a disc that stands still already is left as it is
-    product.inner.done.clear()
+    assert facade.activate_source(facade.plain_source(RADIO).item_id)
+    assert until(lambda: seen == [RADIO]), "switched off once the source counts as ours"
+    # a source played into the machine uses it, and a machine already off is
+    # left as it is
+    seen.clear()
     product.select_source(LINEIN)
-    product.press("standby")
-    facade._active.update(source=None, state="paused")
+    assert seen == []
+    product.inner.on = False
     product.select_source(RADIO)
-    assert ("press", "stop") not in product.inner.done
+    assert seen == []
 
 
 def test_only_an_own_source_not_played_into_the_machine_is_left_by_its_standby(product):

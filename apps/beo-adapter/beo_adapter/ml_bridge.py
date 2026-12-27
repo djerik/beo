@@ -96,6 +96,9 @@ class MlBridge(facade.MlBackend):
         # between two sources, and that is not it switching off.
         self._switching = None
         self._switching_since = 0.0
+        # When the machine was last switched off for a source of the
+        # product's own that does not go into it.
+        self._off_beside_since = float("-inf")
 
     def start(self) -> None:
         self.bus.start()
@@ -480,6 +483,10 @@ class MlBridge(facade.MlBackend):
         play goes off with too."""
         if not is_global_release(tg) or not facade.own_unrouted():
             return
+        if time.monotonic() - self._off_beside_since < SWITCH_SECONDS:
+            # The machine letting go of everything as the product switched
+            # it off for its own source.
+            return
         log.info("everything switched off on the bus: the product's own source too")
         threading.Thread(target=facade.go_standby, kwargs={"from_app": False},
                          name="all-off", daemon=True).start()
@@ -538,6 +545,17 @@ class MlBridge(facade.MlBackend):
                 self._log_result(self.player.standby(), "standby")
         else:
             self.bus.press(k)
+
+    def machine_on(self) -> bool:
+        """Whether the machine is on, by its own word."""
+        return self.player.state.play_state not in (PlayState.STANDBY, PlayState.UNKNOWN)
+
+    def switch_off_beside(self) -> None:
+        """Switch the machine off for a source of the product's own that
+        does not go into it: whatever the machine played would play on
+        beside it. The product stays on."""
+        self._off_beside_since = time.monotonic()
+        self.press("standby")
 
     def wake(self) -> None:
         main = self.profile.main

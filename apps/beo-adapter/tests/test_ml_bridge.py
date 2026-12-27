@@ -609,6 +609,65 @@ def test_the_machine_s_standby_leaves_an_own_source_it_does_not_play_and_all_off
     br.close()
 
 
+def test_the_machine_switched_off_for_an_own_source_leaves_the_product_on(monkeypatch):
+    monkeypatch.setattr(facade, "_active", dict(facade._active, source=None, state="started"))
+    monkeypatch.setattr(facade, "_power", {"value": "on"})
+    monkeypatch.setattr(facade, "own_unrouted", lambda: True)
+    gone = []
+    monkeypatch.setattr(facade, "go_standby", lambda from_app=True: gone.append(from_app))
+    fake = Fake()
+    br = MlBridge(BS9000, transport=fake, source_center=False)
+    br.start()
+    assert br.machine_on() is False, "not known to be on before it says so"
+    fake.inject(status(3, 4, 0x02, 0x2A))
+    assert wait(br.machine_on)
+    facade._active.update(source="RADIO")
+    br.switch_off_beside()
+    assert wait(lambda: any(t.body[7:8] == bytes([0x11]) for t in fake.sent)), "the machine's RELEASE"
+    fake.inject(Telegram.parse(bytes.fromhex("80c1010a0000001100015e00")))
+    fake.inject(status(3, 4, 0x06, 0x2A), delay=0.05)
+    assert wait(lambda: br.player.state.play_state.name == "STANDBY")
+    time.sleep(0.1)
+    assert gone == [] and not br.machine_on()
+    br.close()
+
+
+def test_the_machine_counts_as_on_on_a_stopped_disc_and_on_its_radio(monkeypatch):
+    monkeypatch.setattr(facade, "_active", dict(facade._active, source=None, state="stopped"))
+    monkeypatch.setattr(facade, "_power", {"value": "on"})
+    fake = Fake()
+    br = MlBridge(BS9000, transport=fake, source_center=False)
+    br.start()
+    fake.inject(status(3, 4, 0x01, 0x2A))
+    assert wait(lambda: br.player.state.play_state.name == "STOP")
+    assert br.machine_on()
+    fake.inject(radio_status())
+    assert wait(lambda: br.player.state.source == 0x6F)
+    assert br.machine_on()
+    fake.inject(status(3, 4, 0x06, 0x2A))
+    assert wait(lambda: not br.machine_on())
+    br.close()
+
+
+def test_a_machine_on_the_network_source_is_switched_off_for_an_own_source(monkeypatch):
+    from concurrent.futures import Future
+
+    class SourceCenter:
+        active = "N.MUSIC"
+    br = MlBridge(BS9000, transport=Fake(), source_center=False)
+    br.source_center = SourceCenter()
+    asked = []
+
+    def standby():
+        asked.append("standby")
+        f = Future()
+        f.set_result(None)
+        return f
+    monkeypatch.setattr(br.player, "standby", standby)
+    br.switch_off_beside()
+    assert asked == ["standby"] and br.source_center.active is None
+
+
 def test_the_discs_chosen_after_the_radio_are_asked_for_before_the_machine_says_so(monkeypatch):
     monkeypatch.setattr(facade, "_active", dict(facade._active, source="RADIO", state="started"))
     monkeypatch.setattr(facade, "_power", {"value": "on"})

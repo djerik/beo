@@ -39,10 +39,10 @@ the application share one version.
 ### Fixed
 
 - **Internet radio stopped when the machine switched itself off.** A source
-  of the product's own that does not go into the machine stops the machine's
-  disc, and the machine's standby some time later switched the product off
-  with it. Like a room's standby on Master Link, the machine's standby now
-  leaves such a source playing; everything switched off on the bus ends it.
+  of the product's own that does not go into the machine leaves the machine
+  unused, and the machine's standby switched the product off with it. Like
+  a room's standby on Master Link, the machine's standby now leaves such a
+  source playing; everything switched off on the bus ends it.
   Sources played into the machine still go off with it.
 - **The machine switched itself on every hour.** The clock the machine
   broadcasts each hour was taken as the machine starting the source it last
@@ -72,8 +72,11 @@ the application share one version.
 - **Internet radio gave way to the CD after a few seconds.** A source of the
   product's own that does not go into the machine left the machine's disc
   playing, and the machine's next word about it took the product back to the
-  CD. Such a source now stops the disc, and only the machine starting its
-  discs again, or going to another disc, takes the product back.
+  CD. Such a source now switches the machine off, whatever it played, its
+  disc or its radio, and only the machine starting its discs again, or going
+  to another disc, takes the product back. It was asked of what the app was
+  shown, which the app's own choice had already changed, so the disc was
+  mostly left playing.
 
 ## 0.6.0 — 2026-12-24
 
