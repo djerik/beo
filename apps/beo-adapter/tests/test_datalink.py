@@ -181,6 +181,7 @@ def record_player(monkeypatch):
     monkeypatch.setattr(facade, "_beolink_in", None)
     monkeypatch.setattr(facade.notifier, "send", lambda *a: None)
     monkeypatch.setattr(facade, "own_bus_source", facade.own_bus_source)
+    monkeypatch.setattr(facade, "own_unrouted", facade.own_unrouted)
     port = Port()
     wire = Datalink(port, DL80).start()
     own_set = OwnSources(Machine(), own, playback_device="hw:0,0", aux_device=AUX_OUT,

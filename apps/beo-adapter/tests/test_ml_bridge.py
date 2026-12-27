@@ -574,6 +574,41 @@ def test_the_disc_the_machine_goes_on_with_does_not_take_over_from_an_own_source
     br.close()
 
 
+def test_the_machine_s_standby_leaves_an_own_source_it_does_not_play_and_all_off_ends_it(
+        monkeypatch):
+    monkeypatch.setattr(facade, "_active", dict(facade._active, source=None, state="stopped"))
+    monkeypatch.setattr(facade, "_power", {"value": "on"})
+    unrouted = [True]
+    monkeypatch.setattr(facade, "own_unrouted", lambda: unrouted[0])
+    gone = []
+    monkeypatch.setattr(facade, "go_standby", lambda from_app=True: gone.append(from_app))
+    fake = Fake()
+    br = MlBridge(BS9000, transport=fake, source_center=False)
+    br.start()
+    fake.inject(status(3, 4, 0x01, 0x2A))
+    assert wait(lambda: br.player.state.play_state.name == "STOP")
+    facade._active.update(source="RADIO", state="started")
+    # the machine switches itself off beside the product's own source
+    fake.inject(status(3, 4, 0x06, 0x2A))
+    assert wait(lambda: br.player.state.play_state.name == "STANDBY")
+    time.sleep(0.1)
+    assert gone == []
+    # a RELEASE to the source center alone is not everything switched off
+    fake.inject(Telegram.parse(bytes.fromhex("c2c1010a7a00001100021b00")))
+    time.sleep(0.1)
+    assert gone == []
+    fake.inject(Telegram.parse(bytes.fromhex("80c1010a0000001100015e00")))
+    assert wait(lambda: gone == [False])
+    # with a source that goes into the machine, its standby is the product's
+    unrouted[0] = False
+    fake.inject(Telegram.parse(bytes.fromhex("80c1010a0000001100015e00")))
+    fake.inject(status(3, 4, 0x01, 0x2A))
+    assert wait(lambda: br.player.state.play_state.name == "STOP")
+    fake.inject(status(3, 4, 0x06, 0x2A))
+    assert wait(lambda: gone == [False, False])
+    br.close()
+
+
 def test_the_discs_chosen_after_the_radio_are_asked_for_before_the_machine_says_so(monkeypatch):
     monkeypatch.setattr(facade, "_active", dict(facade._active, source="RADIO", state="started"))
     monkeypatch.setattr(facade, "_power", {"value": "on"})

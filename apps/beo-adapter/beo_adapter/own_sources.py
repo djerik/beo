@@ -36,7 +36,7 @@ from typing import Dict, List, Optional
 
 from beo.mozart import facade
 from beo.mozart.profile import PlainSource
-from beo.networklink.sources import SOURCES, SourceDescriptor
+from beo.networklink.sources import SOURCES
 
 log = logging.getLogger("beo-adapter.own")
 
@@ -185,6 +185,7 @@ class OwnSources:
         if hasattr(inner, "on_network_source_asked"):
             inner.on_network_source_asked = self._asked
         facade.own_bus_source = self._machine_went_to
+        facade.own_unrouted = self._unrouted
         if stations is not None:
             stations.on_change = self._station_changed
         threading.Thread(target=self._watch, daemon=True, name="own-sources").start()
@@ -418,6 +419,10 @@ class OwnSources:
         log.warning("the machine asks for %s: %s", label, self.own[slot].name)
         self.start(slot, asked=True)
         return True
+
+    def _unrouted(self) -> bool:
+        active = self.active
+        return active is not None and self.own[active].bus == NONE
 
     def _machine_went_to(self, code: int) -> bool:
         from beo.masterlink.profiles import AUDIO_SOURCES

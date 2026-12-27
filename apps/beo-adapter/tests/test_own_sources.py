@@ -124,6 +124,7 @@ def product(monkeypatch, tmp_path):
     monkeypatch.setattr(facade.notifier, "send", lambda *a: None)
     # put back after the test, whatever the own sources set it to
     monkeypatch.setattr(facade, "own_bus_source", facade.own_bus_source)
+    monkeypatch.setattr(facade, "own_unrouted", facade.own_unrouted)
     stations = Stations(str(tmp_path / "radio.json"))
     stations.replace([{"name": "One", "url": "http://one.example/s"},
                       {"name": "Two", "url": "http://two.example/s"}])
@@ -169,6 +170,15 @@ def test_a_source_not_played_into_the_machine_stops_the_disc_the_machine_plays(p
     facade._active.update(source=None, state="paused")
     product.select_source(RADIO)
     assert ("press", "stop") not in product.inner.done
+
+
+def test_only_an_own_source_not_played_into_the_machine_is_left_by_its_standby(product):
+    assert facade.own_unrouted() is False
+    product.own[RADIO] = OwnSource(RADIO, "Radio", "", own_sources.NONE)
+    product.select_source(RADIO)
+    assert facade.own_unrouted() is True
+    product.select_source(LINEIN)
+    assert facade.own_unrouted() is False, "Line-In goes into the machine"
 
 
 def test_an_own_source_on_the_aux_key_brings_the_machine_there(product):

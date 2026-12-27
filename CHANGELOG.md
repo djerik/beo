@@ -38,6 +38,12 @@ the application share one version.
 
 ### Fixed
 
+- **Internet radio stopped when the machine switched itself off.** A source
+  of the product's own that does not go into the machine stops the machine's
+  disc, and the machine's standby some time later switched the product off
+  with it. Like a room's standby on Master Link, the machine's standby now
+  leaves such a source playing; everything switched off on the bus ends it.
+  Sources played into the machine still go off with it.
 - **The machine switched itself on every hour.** The clock the machine
   broadcasts each hour was taken as the machine starting the source it last
   played, and a product playing along was brought in.

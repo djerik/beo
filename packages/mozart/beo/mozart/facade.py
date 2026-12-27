@@ -1349,6 +1349,11 @@ def set_plain_playing(slot, **told):
 # when the product has taken it on.
 own_bus_source = lambda code: False
 
+# True while one of the product's own sources plays that does not go into the
+# machine: the machine switching off then leaves it playing, as a Master Link
+# source center's source plays on until whoever uses it lets go of it.
+own_unrouted = lambda: False
+
 
 def progress_ticker():
     """Advance playback one second at a time and announce it.

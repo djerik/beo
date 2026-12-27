@@ -14,7 +14,8 @@ import time
 from typing import Optional
 
 from beo.masterlink.bus import MlBus, SerialTransport
-from beo.masterlink.codec import Beo4, DEST_AUDIO, PlayState, SRC_N_MUSIC, SRC_N_RADIO, Telegram
+from beo.masterlink.codec import (Beo4, DEST_AUDIO, PlayState, SRC_N_MUSIC, SRC_N_RADIO, Telegram,
+                                  is_global_release)
 from beo.masterlink.music_system import MusicSystem, MusicSystemState
 from beo.masterlink.profiles import MusicSystemProfile
 from beo.masterlink.roles.link_rooms import LinkRooms
@@ -22,7 +23,6 @@ from beo.masterlink.roles.source_center import Metadata, N_MUSIC, N_RADIO, Sourc
 
 from beo.mozart import facade
 
-from .own_sources import ITEMS as OWN_ITEMS
 
 # How long a source selection may take before a standby from the machine is
 # its own again.
@@ -100,6 +100,7 @@ class MlBridge(facade.MlBackend):
     def start(self) -> None:
         self.bus.start()
         self.player.on_state_changed.append(self._state_changed)
+        self.bus.subscribe(self._all_off)
         self.player.agrees = self._product_agrees
         self.player.start()
         if self.source_center:
@@ -119,6 +120,7 @@ class MlBridge(facade.MlBackend):
         if self.source_center:
             self.source_center.close()
         self.player.close()
+        self.bus.unsubscribe(self._all_off)
         self.bus.close()
 
     # ---- keep the machine distributing while anyone listens ----------------
@@ -432,6 +434,12 @@ class MlBridge(facade.MlBackend):
                 log.info("standby reported while the machine switches source: the switch, "
                          "not the machine switching off")
                 return
+            if facade.own_unrouted():
+                # The machine's own standby, as a room's standby on Master
+                # Link is that room's: the source it does not play goes on.
+                # Everything switched off at once ends it (_all_off).
+                log.info("the machine went to standby; the product's own source plays on")
+                return
             # The machine went to standby (Beo4, the app, or itself): nothing is on
             # the bus any more, so drop the listeners and tell the app.
             facade.go_standby(from_app=False)
@@ -466,6 +474,15 @@ class MlBridge(facade.MlBackend):
                                   STATE_NAME.get(new.play_state, "stopped"))
         except ValueError as e:
             log.warning("state not applied: %s", e)
+
+    def _all_off(self, tg: Telegram) -> None:
+        """The machine's release of everything, which a source it does not
+        play goes off with too."""
+        if not is_global_release(tg) or not facade.own_unrouted():
+            return
+        log.info("everything switched off on the bus: the product's own source too")
+        threading.Thread(target=facade.go_standby, kwargs={"from_app": False},
+                         name="all-off", daemon=True).start()
 
     @staticmethod
     def _started_again(old: MusicSystemState, new: MusicSystemState) -> bool:
