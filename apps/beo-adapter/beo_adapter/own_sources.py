@@ -225,16 +225,12 @@ class OwnSources:
             self.inner.network_source_empty(label)
 
     # ---- the backend the facade drives ----------------------------------
-    def select_source(self, slot):
+    def select_source(self, slot=None):
         if slot in self.own:
             self.start(slot)
             return
         self.stop()
         self.inner.select_source(slot)
-
-    def wake(self):
-        self.stop()
-        self.inner.wake()
 
     def select_disc(self, n):
         self.stop()

@@ -228,7 +228,7 @@ def test_switching_on_brings_the_source_last_played(monkeypatch, tmp_path, discs
     monkeypatch.setattr(facade, "LAST_SOURCE_FILE", str(stored))
     monkeypatch.setattr(facade, "_last_source", None)
     woken = []
-    monkeypatch.setattr(facade, "ml_wake", lambda: woken.append("discs"))
+    monkeypatch.setattr(facade, "ml_select_discs", lambda: woken.append("discs"))
     monkeypatch.setattr(facade, "apply_ml_source", lambda slot, **kw: woken.append(slot))
     monkeypatch.setattr(facade, "_ml", None)
     facade.wake_last()

@@ -319,17 +319,14 @@ class NoMachine(facade.MlBackend):
     def press(self, key):
         log.info("(no machine) press %s", key)
 
-    def wake(self):
-        log.info("(no machine) wake")
-
     def select_disc(self, n):
         log.info("(no machine) select_disc %s", n)
 
     def goto_track(self, n):
         log.info("(no machine) goto_track %s", n)
 
-    def select_source(self, name):
-        log.info("(no machine) select_source %s", name)
+    def select_source(self, name=None):
+        log.info("(no machine) select_source %s", name or "(the first)")
 
     def request_audio(self):
         return False

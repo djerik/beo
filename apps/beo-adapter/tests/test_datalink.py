@@ -375,7 +375,7 @@ def test_the_music_system_is_told_beo4_keys_as_frames(music_system):
     assert [int(v[9:], 2) for _, v in port.sent[1:]] == [0x1E, 0x1F, 0x03]
     system.press("standby")         # to all
     assert port.sent[-1] == (DL86, dl86_key(0x0C, 0x0F))
-    system.wake()
+    system.select_source()          # the first source
     assert port.sent[-1] == (DL86, dl86_key(0x92))
 
 

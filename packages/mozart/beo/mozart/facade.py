@@ -290,17 +290,15 @@ class MlBackend:
     def press(self, key):
         """key: "play" "stop" "skip" "prev" "cd" "standby" "goto" or a digit."""
 
-    def wake(self):
-        """Bring the machine to its first source, the one it is switched on to."""
-
     def select_disc(self, n):
         pass
 
     def goto_track(self, n):
         pass
 
-    def select_source(self, slot):
-        """Switch the machine to the source in this slot."""
+    def select_source(self, slot=None):
+        """Switch the machine to the source in this slot, or on no slot to
+        its first, the one it is switched on to."""
 
     def request_audio(self):
         return False
@@ -447,7 +445,7 @@ def wake_last():
     if plain is None and not CD_COUNT and PROFILE.plain_sources:
         plain = PROFILE.plain_sources[0]
     if plain is None:
-        ml_wake()
+        ml_select_discs()
         _active["source"] = None
         return
     log.info("     -> switching on with %s", plain.name)
@@ -456,15 +454,16 @@ def wake_last():
     apply_ml_source(plain.slot, from_machine=False)
 
 
-def ml_wake():
-    """Bring the machine to its first source. Silent no-op without a machine."""
+def ml_select_discs():
+    """Bring the machine to its first source, its discs. Silent no-op
+    without a machine."""
     if _ml is None:
         return
     try:
-        _ml.wake()
-        log.info("     -> ML: woken on its first source")
+        _ml.select_source()
+        log.info("     -> ML: to its first source")
     except Exception as e:
-        log.warning("     -> ML: could not wake the machine (%s)", e)
+        log.warning("     -> ML: could not bring the machine to its first source (%s)", e)
 
 
 def ml_select_source(slot):
@@ -1765,7 +1764,7 @@ def resume_discs():
     nothing."""
     _active["source"] = None
     _remember_source()
-    ml_wake()
+    ml_select_discs()
     _active["state"] = "started"
     log.info("     -> source CD selected, continuing on CD %d track %d",
              _active["cd"], _active["track"])

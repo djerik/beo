@@ -3,7 +3,8 @@ from __future__ import annotations
 import pytest
 
 from beo.masterlink.codec import (Beo4, PlayState, Telegram, TelegramError, beo4_press, checksum,
-                              decode_beo4, decode_clock, decode_distributed_source, decode_status_info,
+                              decode_beo4, decode_clock, decode_distributed_source, decode_lock,
+                              decode_status_info,
                               encode_clock, request, HEARTBEAT, SRC_CD, SRC_N_RADIO, SRC_N_MUSIC)
 
 
@@ -121,3 +122,43 @@ def test_global_release_signature():
 def test_release_that_switches_the_audio_master_off():
     from beo.masterlink.codec import release_audio_master
     assert release_audio_master().hex == "c106010a000000110001e400"      # source byte 00
+
+
+@pytest.mark.parametrize("hx, step", [
+    ("80c1010b0000005c010101ac00", "REQUEST_KEY"),        # the audio master asks everyone
+    ("c1c001140000005c010201f600", "KEY_TRANSFER"),       # the video master hands it over
+    ("c0c1010a0000005c010401ee00", "NEW_LOCK_MANAGER"),   # the audio master acknowledges
+    ("80c1010a0000005c010501af00", "KEY_LOST"),           # nobody answered
+    ("80c1010a0000005c010401ae00", "NEW_LOCK_MANAGER"),   # the audio master made a new key
+])
+def test_lock_steps_are_named(hx, step):
+    t = Telegram.parse(bytes.fromhex(hx))
+    assert decode_lock(t) == step
+    assert ("pl=5c %s " % step) in str(t)
+
+
+def test_an_unknown_lock_step_shows_its_byte_and_other_telegrams_have_none():
+    assert decode_lock(Telegram.build(0x80, 0xC1, 0x0A, 0x5C, b"\x01", flag=0x07)) == "LOCK_07"
+    t = Telegram.parse(HEARTBEAT)
+    assert decode_lock(t) is None and "pl=14 80" in str(t)
+
+
+def test_the_refused_key_and_the_television_s_all_off_are_known():
+    from beo.masterlink.codec import is_global_release
+    assert decode_lock(Telegram.build(0x06, 0xC1, 0x14, 0x5C, b"\x01", flag=0x03)) == "KEY_TRANSFER_IMPOSSIBLE"
+    assert is_global_release(Telegram.from_body_hex("80c0010a000000110001"))
+    assert not is_global_release(Telegram.from_body_hex("80c2010a000000110001"))
+
+
+def test_a_master_s_link_connect_status_is_read():
+    from beo.masterlink.codec import LinkConnectStatus, decode_link_connect_status, link_connect_standby
+    left = Telegram.build(0x06, 0xC1, 0x14, 0x44, bytes.fromhex("028d000201000201000000036f"), flag=0x07)
+    st = decode_link_connect_status(left)
+    assert st.signal == LinkConnectStatus.DISCONNECTED and st.source == 0x8D
+    assert link_connect_standby(0xC1, st.link).body.hex() == "c106010a000000100303010002"
+    assert decode_link_connect_status(Telegram.from_body_hex("c106010b000000450701028d0002010000")) is None
+
+
+def test_mute_is_the_remote_s_mute_key():
+    from beo.masterlink.codec import Beo4
+    assert Beo4.MUTE == 0x0D

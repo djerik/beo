@@ -280,8 +280,8 @@ class Handler(BaseHTTPRequestHandler):
             if facade._ml is None:
                 return self._send({"error": "no machine attached"}, 409)
             if key == "linkroom":
-                facade.log.info("     -> _ml/key: link-room request 0x45 (measurement)")
-                facade._ml.player.request_distribution()
+                facade.log.info("     -> _ml/key: connect to the source shown (measurement)")
+                facade._ml.request_audio()
                 return self._send({"sent": "linkroom"}, 200)
             if key == "oracle":
                 try:

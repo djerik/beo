@@ -42,19 +42,14 @@ class Source:
 
 @dataclass(frozen=True)
 class DiscSelection:
-    """How a machine with several discs is brought to one of them.
-
-    A bare digit is tried first. When it goes unanswered the machine is taken
-    off the source and brought back, standby, source key, digit, which opens
-    the window in which a digit means disc. Every number is the machine's
-    own, so none of them has a default.
+    """How a machine with several discs is brought to one of them: connected
+    to the discs, a digit is a disc. Every number is the machine's own, so
+    none of them has a default.
     """
 
     count: int
-    digit_timeout_s: float          # a bare digit's wait for the new disc
-    standby_delay_s: float          # standby, then the source key
-    digit_delay_s: float            # the source key, then the digit
-    confirm_timeout_s: float        # the standby route's wait for the new disc
+    digit_delay_s: float            # connected to the discs, then the digit
+    confirm_timeout_s: float        # the digit's wait for the new disc
 
 
 @dataclass(frozen=True)
@@ -128,8 +123,7 @@ CD_AND_RADIO = (CD, RADIO)
 
 BS9000 = MusicSystemProfile(
     "bs9000", "BeoSound 9000", True, CD_AND_RADIO,
-    DiscSelection(count=6, digit_timeout_s=3.0, standby_delay_s=3.5, digit_delay_s=0.3,
-                  confirm_timeout_s=10.0),
+    DiscSelection(count=6, digit_delay_s=0.3, confirm_timeout_s=10.0),
     extra=(A_AUX,))
 
 # Written from what these machines are, and not from the bus: one disc, and

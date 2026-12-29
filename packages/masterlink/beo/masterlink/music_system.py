@@ -21,6 +21,13 @@ worker executes one operation at a time, and an operation ends when the machine'
     play / pause             replace pending of the same kind
     stop / standby           clear the queue, run now
 
+Toward the master the product is a link room, and does what a link room
+does: it connects to a source, which switches the master on when it is off
+and to that source when it is on another; it sends keys for the source it is
+connected to; and it releases its link, after which the master switches off
+when nobody else listens. Which source it is connected to is the master's
+word, its 0x44.
+
 Which machine it is comes in as a profile: its sources, and how one of its
 discs is selected if it has several.
 """
@@ -36,10 +43,13 @@ from dataclasses import dataclass, replace
 from typing import Callable, Deque, List, Optional
 
 from .bus import MlBus
-from .codec import (AUDIO_MASTER, Beo4, Clock, PlayState, StatusInfo, Telegram, decode_clock, decode_display,
-                    decode_distributed_source, decode_nak, decode_status_info,
-                    request, link_room_source_request, release_audio_master, PL_DISTRIBUTED_SOURCE,
-                    PL_NAK, PL_STATUS_INFO, SRC_CD)
+from .codec import (AUDIO_MASTER, LINK_NODE, Beo4, Clock, LinkConnectStatus, PlayState, StatusInfo, Telegram,
+                    decode_clock, decode_display, decode_distributed_source, decode_link_connect_status,
+                    decode_nak, decode_status_info, is_global_release, link_connect_standby, link_standby,
+                    master_present_question, request, link_room_source_request, release_audio_master,
+                    source_control, PL_DISTRIBUTED_SOURCE, PL_MASTER_PRESENT, PL_NAK, PL_STATUS_INFO, RESP,
+                    SRC_CD)
+from .lock import LinkLock
 from .profiles import MusicSystemProfile, Source
 
 log = logging.getLogger("beo.masterlink.music_system")
@@ -64,9 +74,10 @@ class OpKind(enum.Enum):
 REPLACE_SAME_KIND = {OpKind.SELECT_DISC, OpKind.GOTO_TRACK, OpKind.SELECT_SOURCE, OpKind.PLAY,
                      OpKind.PAUSE}
 CLEAR_QUEUE = {OpKind.STOP, OpKind.STANDBY}
-# How long a disc may take to start by itself after the source key, before
-# PLAY is pressed for it. From standby it starts within a second.
-DISC_START_S = 3.0
+# How long the machine may take to name the source it has connected us to.
+SOURCE_NAMED_S = 3.0
+# How long the master has to answer the presence question.
+PRESENT_S = 1.0
 
 
 @dataclass(frozen=True)
@@ -110,7 +121,7 @@ class MusicSystem:
         self.bus = bus
         self.profile = profile
         self.press_timeout_s = press_timeout_s
-        self.source_timeout_s = source_timeout_s        # a source key's wait for that source's status
+        self.source_timeout_s = source_timeout_s        # the master's wait to connect us to a source
         self.digit_gap_s = digit_gap_s                  # between Goto digits
         self.state = MusicSystemState()
         self.on_state_changed: List[StateCallback] = []
@@ -130,10 +141,16 @@ class MusicSystem:
         self._worker: Optional[threading.Thread] = None
         self._current: Optional[Operation] = None
         self._abort_current = threading.Event()
+        self.lock = LinkLock(bus)
+        # The source the master has connected us to, by its own word; None
+        # when we are not connected.
+        self.connected: Optional[int] = None
+        self._connecting = False
 
     # ------------------------------------------------------------ lifecycle
     def start(self) -> None:
         self.bus.subscribe(self._on_telegram)
+        self.lock.start()
         self._stop.clear()
         self._worker = threading.Thread(target=self._run, name="ml-ops", daemon=True)
         self._worker.start()
@@ -143,9 +160,17 @@ class MusicSystem:
         with self._cv:
             self._cv.notify_all()
         self.bus.unsubscribe(self._on_telegram)
+        self.lock.close()
 
     # ------------------------------------------------------------ incoming
     def _on_telegram(self, tg: Telegram) -> None:
+        if is_global_release(tg):
+            self.connected = None
+            return
+        st = decode_link_connect_status(tg) if tg.to == LINK_NODE else None
+        if st is not None:
+            self._link_status(st)
+            return
         if tg.payload_type == PL_STATUS_INFO:
             si = decode_status_info(tg)
             if si is not None:
@@ -166,8 +191,23 @@ class MusicSystem:
         if clk is not None:
             self._set(replace(self.state, clock=clk))
 
+    def _link_status(self, st: LinkConnectStatus) -> None:
+        """The master's word on our link. While we connect, the connection
+        reads it; otherwise another room moved the master to another
+        source, and the listeners with it."""
+        if self._connecting:
+            return
+        if st.signal == LinkConnectStatus.CONNECTED:
+            self.connected = st.source
+        elif st.signal == LinkConnectStatus.DISCONNECTED:
+            log.info("the master left %02x for %s", st.source,
+                     "?" if st.new_source is None else "%02x" % st.new_source)
+            self.connected = st.new_source
+
     def _apply_status(self, si: StatusInfo) -> None:
         self._last_status = si
+        if si.state == PlayState.STANDBY and not si.is_echo and not self._connecting:
+            self.connected = None
         st = self.state
         if st.play_state == PlayState.STANDBY and si.is_echo and not si.media_loaded:
             # A switched-off machine repeats its last source without the media
@@ -237,6 +277,12 @@ class MusicSystem:
         with self._cv:
             return [o.kind for o in self._q]
 
+    def busy(self) -> bool:
+        """Whether an operation runs or waits: what the machine does now may
+        be its answer to us."""
+        with self._cv:
+            return self._current is not None or bool(self._q)
+
     def _run(self) -> None:
         while not self._stop.is_set():
             with self._cv:
@@ -273,8 +319,15 @@ class MusicSystem:
     def select_source(self, source: Source) -> Future: return self.submit(OpKind.SELECT_SOURCE, source)
 
     def _press(self, key: Beo4, gap_s: Optional[float] = None) -> None:
+        """A key for the first source: with the key on the bus and as a key
+        for the connected source while we are connected to it, as a remote's
+        key otherwise."""
         main = self.profile.main
-        self.bus.press(key, source=main.code, to=main.address, dest=main.dest, gap_s=gap_s)
+        if self.connected != main.code:
+            self.bus.press(key, source=main.code, to=main.address, dest=main.dest, gap_s=gap_s)
+            return
+        with self.lock.holding():
+            self.bus.press_telegram(source_control(key, main.code, to=main.address), gap_s=gap_s)
 
     def _status_pred(self, cond: Callable[[StatusInfo], bool]) -> Callable[[Telegram], bool]:
         def pred(tg: Telegram) -> bool:
@@ -325,58 +378,108 @@ class MusicSystem:
         raise OperationFailed("unknown operation %s" % k)
 
     def _select_source(self, source: Source) -> MusicSystemState:
-        """The source's own key, addressed to that source, and a 0x87 that names
-        it as the answer. Any such status counts, repeated or not: which change
-        bits the status of a source without discs carries is not known."""
-        def pred(tg: Telegram) -> bool:
+        """Connected by the master to the source, as a link room is: it
+        switches on or over, starts the source and answers CONNECTED. Asked
+        twice, and a failure when it never answers."""
+        def named(tg: Telegram) -> bool:
             si = decode_status_info(tg)
             return si is not None and si.source == source.code
-        with self.bus.expect(pred) as w:
-            self.bus.press(source.select, source=source.code, to=source.address, dest=source.dest)
-            tg = w.result(self.source_timeout_s)
-        if tg is None:
-            raise OperationFailed("select_source(%s): no 0x87 for it within %.1f s (source %s)" % (
-                source.key, self.source_timeout_s,
-                "?" if self.state.source is None else "%02x" % self.state.source))
+        with self.bus.expect(named) as w:
+            for attempt in (1, 2):
+                if self._connect(source):
+                    break
+                if self._abort_current.is_set():
+                    raise OperationFailed("select_source(%s) superseded" % source.key)
+                log.warning("select_source(%s): the master did not answer the connection (try %d)",
+                            source.key, attempt)
+            else:
+                raise OperationFailed("select_source(%s): the master did not connect us within %.1f s, "
+                                      "twice (source %s)" % (
+                                          source.key, self.source_timeout_s,
+                                          "?" if self.state.source is None else "%02x" % self.state.source))
+            if self.state.source != source.code and w.result(SOURCE_NAMED_S) is None:
+                log.warning("select_source(%s): connected, but the machine has not named the source",
+                            source.key)
         time.sleep(0.05)
-        if source.code == self.profile.main.code and self.profile.discs is not None:
-            self._start_discs(source)
         return self.state
 
-    def _start_discs(self, source: Source) -> None:
-        """Brought back to its discs from another source, the machine names
-        the disc and leaves it standing: no media flag, the track unknown, and
-        nothing on its digital output. From standby it starts the disc by
-        itself. So the disc is given a moment to start, and then PLAY."""
-        def running(si: Optional[StatusInfo]) -> bool:
-            return si is not None and si.source == source.code and si.media_loaded
-        if running(self._last_status):
-            return
-        with self.bus.expect(lambda tg: running(decode_status_info(tg))) as w:
-            if running(self._last_status) or w.result(DISC_START_S) is not None:
-                return
-        if self._abort_current.is_set():
-            return
-        log.info("select_source(%s): the disc stands still, pressing PLAY", source.key)
-        try:
-            self._press_and_confirm(Beo4.PLAY, lambda s: s.media_loaded, self.press_timeout_s,
-                                    "play after the source key")
-        except OperationFailed as e:
-            log.warning("%s", e)
+    def _connect(self, source: Source) -> bool:
+        """The connection, with the key on the bus held throughout."""
+        master = source.address
+        with self.lock.holding():
+            self._connecting = True
+            try:
+                return self._connect_held(source, master)
+            finally:
+                self._connecting = False
+
+    def _connect_held(self, source: Source, master: int) -> bool:
+        """Is the master there, then connect to its source and wait for the
+        master to say it has. Its word that it left another source for this
+        one is answered with a standby of that link, as it came. True once
+        connected, False on silence; a refusal is a failure."""
+        self._master_present(master)
+        def answer(tg: Telegram) -> bool:
+            return tg.to == LINK_NODE and decode_link_connect_status(tg) is not None
+        with self.bus.expect(answer) as w:
+            self.bus.send(link_room_source_request(source.code, to=master))
+            deadline = time.monotonic() + self.source_timeout_s
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0 or self._abort_current.is_set():
+                    return False
+                tg = w.result(min(left, 0.2))
+                if tg is None:
+                    continue
+                st = decode_link_connect_status(tg)
+                if st.signal == LinkConnectStatus.DISCONNECTED:
+                    log.info("select_source(%s): the master left %02x for it", source.key, st.source)
+                    self.bus.send(link_connect_standby(tg.frm, st.link))
+                elif st.source != source.code:
+                    continue
+                elif st.signal == LinkConnectStatus.CONNECTED:
+                    log.info("select_source(%s): connected", source.key)
+                    self.connected = source.code
+                    return True
+                elif st.signal == LinkConnectStatus.REFUSED:
+                    raise OperationFailed("select_source(%s): the master refused it (reason %s)"
+                                          % (source.key, st.reason.hex()))
+
+    def _master_present(self, master: int) -> bool:
+        """The presence question before the connection. An unanswered one is
+        logged and the connection tried all the same."""
+        def answer(tg: Telegram) -> bool:
+            return tg.payload_type == PL_MASTER_PRESENT and tg.typ == RESP and tg.frm == master \
+                and tg.to == LINK_NODE
+        with self.bus.expect(answer) as w:
+            self.bus.send(master_present_question(master))
+            if w.result(PRESENT_S) is not None:
+                return True
+        log.warning("the master at %02x did not answer the presence question", master)
+        return False
 
     def _standby(self) -> MusicSystemState:
-        """Switch the machine off with a RELEASE that names no source. Its answer
-        is a 0x87 without the media flag and with no change bits, so it reads as
-        an echo; the flag is what tells it from a status of a playing machine.
-        A pause gives the same answer, so the bus cannot tell the two apart."""
+        """Connected, the link is released, and the master switches off when
+        nobody else listens; with no link of ours, as when the machine plays
+        by itself or a network source, a RELEASE that names no source
+        switches it off. Its answer is a 0x87 without the media flag and
+        with no change bits, so it reads as an echo; the flag is what tells
+        it from a status of a playing machine. A pause gives the same
+        answer, so the bus cannot tell the two apart."""
         def pred(tg: Telegram) -> bool:
             si = decode_status_info(tg)
             return si is not None and not si.media_loaded
         with self.bus.expect(pred) as w:
-            self.bus.send(release_audio_master())
+            if self.connected is not None:
+                master = self.master_of(self.connected)
+                with self.lock.holding():
+                    self.bus.send(link_standby(master))
+                self.connected = None
+            else:
+                self.bus.send(release_audio_master())
             tg = w.result(4.0)
         if tg is None:
-            log.warning("standby: no 0x87 after the RELEASE (was it already off?)")
+            log.warning("standby: no 0x87 after the release (was it already off, or does another room listen?)")
         else:
             log.info("standby: the machine switched off (%s)", tg)
         time.sleep(0.1)
@@ -384,13 +487,9 @@ class MusicSystem:
         return self.state
 
     def _select_disc(self, n: int) -> MusicSystemState:
-        """A bare digit changes the disc while the machine is listening on the
-        source, so that is tried first. When the digit goes unanswered the
-        machine is taken off the source and brought back: Standby, source key,
-        digit. That opens the window in which a digit means disc even when the
-        machine was not listening. An empty slot is skipped, not refused: the
-        machine stays where it is or goes to another disc, and that is reported
-        as failure."""
+        """Connected to the discs, a digit is a disc. An empty slot is
+        skipped, not refused: the machine stays where it is or goes to
+        another disc, and that is reported as failure."""
         discs = self.profile.discs
         if discs is None:
             raise OperationFailed("select_disc(%d): %s has no discs to choose between"
@@ -398,18 +497,9 @@ class MusicSystem:
         if not 1 <= n <= discs.count:
             raise OperationFailed("disc must be 1..%d" % discs.count)
         main = self.profile.main
-        if self.state.source != main.code and self.profile.source_coded(self.state.source) is not None:
-            # On another source a digit is that source's own, so this one is picked first.
-            self._press(main.select)
+        if self.connected != main.code:
+            self._select_source(main)
             time.sleep(discs.digit_delay_s)
-        if self._digit_then_disc(n, discs.digit_timeout_s):
-            return self.state
-        log.info("select_disc(%d): no answer to the bare digit, taking the standby route", n)
-        self._press(Beo4.STANDBY)
-        if self._abort_current.wait(discs.standby_delay_s):
-            raise OperationFailed("select_disc(%d) superseded" % n)
-        self._press(main.select, gap_s=0)
-        time.sleep(discs.digit_delay_s)
         if self._digit_then_disc(n, discs.confirm_timeout_s):
             return self.state
         raise OperationFailed("select_disc(%d): the machine did not report disc %d within %.1f s (slot empty?)"
@@ -466,12 +556,6 @@ class MusicSystem:
         """The master a source is on: the one that has it, else the audio master."""
         source = self.profile.source_coded(code)
         return source.address if source is not None else AUDIO_MASTER
-
-    def request_distribution(self, source: Optional[int] = None) -> None:
-        """Make the master put a source's audio onto the ML pairs (link-room request).
-        Needed before capturing its audio with the ADC; see codec.link_room_source_request."""
-        code = self.profile.main.code if source is None else source
-        self.bus.send(link_room_source_request(code, to=self.master_of(code)))
 
     # ------------------------------------------------------------ queries
     def distributed_source(self, timeout: float = 2.0, *, master: int = AUDIO_MASTER) -> Optional[int]:

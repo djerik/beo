@@ -66,7 +66,6 @@ class MlBridge(facade.MlBackend):
         self.profile = profile
         self.bus = MlBus(transport)
         self.player = MusicSystem(self.bus, profile)
-        self.keeper_interval_s = 4.0
         self._stop = threading.Event()
         # clock_interval_s=0: never send anything unsolicited on the bus; the machine
         # must only be woken by an explicit app or user action.
@@ -112,7 +111,6 @@ class MlBridge(facade.MlBackend):
             self.source_center.on_release.append(self._network_source_left)
             self.source_center.start()
         self._stop = threading.Event()
-        threading.Thread(target=self._distribution_keeper, name="ml-distribution", daemon=True).start()
         threading.Thread(target=self._volume_walker, name="ml-volume", daemon=True).start()
         log.info("MasterLink bridge up (%s, %s%s)", type(self.bus.transport).__name__, self.profile.name,
                  "" if self.profile.verified else ", not verified on the machine")
@@ -125,60 +123,6 @@ class MlBridge(facade.MlBackend):
         self.player.close()
         self.bus.unsubscribe(self._all_off)
         self.bus.close()
-
-    # ---- keep the machine distributing while anyone listens ----------------
-    def _listeners_present(self) -> bool:
-        """Anybody the sound on the bus is for: a listener, or the recognizer
-        while it listens to the machine by itself. Nobody while the product
-        listens to another: the machine plays that one's sound then."""
-        out = getattr(facade, "_beolink_out", None)
-        if getattr(getattr(facade, "_beolink_in", None), "listening_to", None):
-            return False
-        try:
-            return bool(out is not None and (out.listeners() or
-                                             getattr(getattr(out, "recognizer", None), "listening", False)))
-        except Exception:      # noqa: BLE001
-            return False
-
-    def _distribution_keeper(self) -> None:
-        """A Beo4 press selects the source LOCALLY; only the link-room request
-        (0x45) makes the machine put audio on the ML pairs, and any standby or
-        source change (the app's own disc selection goes through standby)
-        drops it again. The machine confirms with 0x44/0x82 and the 0x08 oracle
-        flips to the source within seconds. So: while listeners
-        exist, ask the oracle every few seconds and re-request when needed."""
-        skip = 0            # rounds to stay silent after an unanswered oracle
-        backoff = 1         # doubles per unanswered round, in units of keeper_interval_s
-        while not self._stop.wait(self.keeper_interval_s):
-            if not self._listeners_present():
-                skip, backoff = 0, 1
-                continue
-            if self.player.pending() or self.player.state.play_state == PlayState.STANDBY:
-                continue
-            if self.profile.source(facade._active.get("source") or self.profile.main.key) is None:
-                continue        # one of the product's own sources: its sound is not the machine's
-            if skip > 0:
-                skip -= 1
-                continue
-            wanted = self._wanted_source()
-            try:
-                src = self.player.distributed_source(
-                    timeout=1.5, master=self.player.master_of(wanted))
-            except Exception:      # noqa: BLE001
-                continue
-            if src == wanted:
-                backoff = 1
-                continue
-            if src is None:
-                # No answer. Asking again every round keeps the bus busy enough
-                # that the machine's own statuses stop reaching us, so back off.
-                skip = backoff
-                backoff = min(backoff * 2, 32)
-            else:
-                backoff = 1
-            log.warning("the machine distributes %s while listeners wait — sending the link-room request",
-                        "nothing" if src == 0 else ("%02x" % src if src is not None else "? (no answer)"))
-            self.player.request_distribution(wanted)
 
     # ---- volume ---------------------------------------------------------
     def _own_source(self) -> int:
@@ -479,15 +423,22 @@ class MlBridge(facade.MlBackend):
             log.warning("state not applied: %s", e)
 
     def _all_off(self, tg: Telegram) -> None:
-        """The machine's release of everything, which a source it does not
-        play goes off with too."""
-        if not is_global_release(tg) or not facade.own_unrouted():
+        """A master's release of everything, from the machine or from the
+        television: the product goes off with it, a source it does not play
+        too. The machine's own status may not say standby, so without this
+        the product would stay on and ask the machine for its sound again."""
+        if not is_global_release(tg):
             return
-        if time.monotonic() - self._off_beside_since < SWITCH_SECONDS:
+        if self.player.busy() or time.monotonic() - self._off_beside_since < SWITCH_SECONDS:
             # The machine letting go of everything as the product switched
-            # it off for its own source.
+            # it off, for its own source or on the way to another disc.
             return
-        log.info("everything switched off on the bus: the product's own source too")
+        if facade.own_unrouted():
+            log.info("everything switched off on the bus: the product's own source too")
+        elif facade._power.get("value") == "on":
+            log.info("everything switched off on the bus (from %02x)", tg.frm)
+        else:
+            return
         threading.Thread(target=facade.go_standby, kwargs={"from_app": False},
                          name="all-off", daemon=True).start()
 
@@ -557,18 +508,14 @@ class MlBridge(facade.MlBackend):
         self._off_beside_since = time.monotonic()
         self.press("standby")
 
-    def wake(self) -> None:
-        main = self.profile.main
-        self.bus.press(main.select, source=main.code, to=main.address, dest=main.dest)
-
     def select_disc(self, n: int) -> None:
         self._log_result(self.player.select_disc(n), "select_disc(%d)" % n)
 
     def goto_track(self, n: int) -> None:
         self._log_result(self.player.goto_track(n), "goto_track(%d)" % n)
 
-    def select_source(self, name: str) -> None:
-        source = self.profile.source(name)
+    def select_source(self, name: Optional[str] = None) -> None:
+        source = self.profile.main if name is None else self.profile.source(name)
         if source is None:
             log.warning("unknown source %r", name)
             return
@@ -577,7 +524,14 @@ class MlBridge(facade.MlBackend):
         self._log_result(self._switching, "select_source(%s)" % source.key)
 
     def request_audio(self) -> bool:
-        self.player.request_distribution(self._wanted_source())
+        """The machine's sound on the bus: connected to the source the
+        product shows, unless we are or are being connected already."""
+        wanted = self._wanted_source()
+        if self.player.connected == wanted or self.player.busy():
+            return True
+        source = self.profile.source_coded(wanted)
+        if source is not None:
+            self._log_result(self.player.select_source(source), "connect to %s" % source.key)
         return True
 
     def _wanted_source(self) -> int:

@@ -9,7 +9,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from beo.masterlink.bus import MlTransport                      # noqa: E402
-from beo.masterlink.codec import Telegram, checksum, decode_beo4, Beo4   # noqa: E402
+from beo.masterlink.codec import (Telegram, checksum, decode_beo4, Beo4, LOCK_REQUEST,   # noqa: E402
+                                  LOCK_TRANSFER, lock_telegram)
 from beo.mozart import facade                           # noqa: E402
 from beo.masterlink.profiles import BS9000                        # noqa: E402
 from beo_adapter.ml_bridge import MlBridge                        # noqa: E402
@@ -39,10 +40,32 @@ def status(disc, track, state, mask):
     return Telegram.parse(bytes(raw))
 
 
+def master_answers(sent, statuses):
+    """What a master answers a link room that changes source: the key, the
+    presence question, and CONNECTED to the source asked for, followed by
+    the machine's own status for it when `statuses` has one."""
+    if sent.payload_type == 0x5C and sent.flag == LOCK_REQUEST:
+        return [lock_telegram(LOCK_TRANSFER, sent.frm, frm=0xC1)]
+    if sent.payload_type == 0x04 and sent.typ == 0x0B:
+        return [Telegram.build(sent.frm, sent.to, 0x14, 0x04, bytes([0x01, 0x02, 0x01]), flag=0x04)]
+    if sent.payload_type == 0x45 and sent.payload[1] in statuses:
+        code = sent.payload[1]
+        return [Telegram.build(sent.frm, sent.to, 0x14, 0x44,
+                               bytes([0x02, code, 0x00, 0x02, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0xFF]),
+                               flag=0x05)] + [t for t in [statuses[code]] if t is not None]
+    return []
+
+
+def connects(fake, code):
+    """The connection to a source that went out."""
+    return [t for t in fake.sent if t.payload_type == 0x45 and t.payload[1] == code]
+
+
 class Fake(MlTransport):
     def __init__(self):
         self.sent = []
         self._on = None
+        self.statuses = {}          # source -> the machine's status once connected to it
 
     def start(self, on):
         self._on = on
@@ -52,6 +75,8 @@ class Fake(MlTransport):
 
     def send(self, tg):
         self.sent.append(tg)
+        for i, answer in enumerate(master_answers(tg, self.statuses)):
+            self.inject(answer, delay=0.01 * (i + 1))
         k = decode_beo4(tg)
         if k and k[0] == Beo4.STEP_UP:
             self.inject(status(3, 5, 0x02, 0x08))
@@ -109,20 +134,14 @@ def test_a_television_source_is_picked_on_the_video_master(monkeypatch):
     monkeypatch.setattr(facade, "_active", dict(facade._active, source=None, state="stopped"))
     monkeypatch.setattr(facade, "_power", {"value": "standby"})
 
-    class TvFake(Fake):
-        def send(self, tg):
-            self.sent.append(tg)
-            k = decode_beo4(tg)
-            if k and k[0] == Beo4.TV:
-                self.inject(source_status(0x0B, frm=0xC0))
-    fake = TvFake()
+    fake = Fake()
+    fake.statuses = {0x0B: source_status(0x0B, frm=0xC0)}
     br = MlBridge(machine.bus_profile, transport=fake, source_center=False)
     br.start()
     br.select_source("TV")
     assert wait(lambda: facade._active["source"] == "TV" and facade._power["value"] == "on")
-    first = fake.sent[0]
-    assert first.to == 0xC0
-    assert first.body[-5:] == bytes([0x00, 0x00, 0x00, 0x0B, Beo4.TV])
+    assert [t.to for t in connects(fake, 0x0B)] == [0xC0]
+    assert not any(decode_beo4(t) for t in fake.sent)
     # a key while the television plays goes to it
     br.press("skip")
     assert wait(lambda: fake.sent[-1].to == 0xC0 and fake.sent[-1].body[-1] == Beo4.STEP_UP)
@@ -140,29 +159,27 @@ def test_the_bus_taken_by_a_source_the_product_does_not_show_stops_the_product(m
     assert wait(lambda: stopped == [False])
 
 
-def test_the_radio_is_picked_with_its_key_and_shown_when_the_machine_says_so(monkeypatch):
-    class RadioFake(Fake):
-        def send(self, tg):
-            self.sent.append(tg)
-            k = decode_beo4(tg)
-            if k and k[0] == Beo4.RADIO:
-                self.inject(radio_status())
+def test_the_radio_is_connected_to_and_shown_when_the_machine_says_so(monkeypatch):
     monkeypatch.setattr(facade, "_active", dict(facade._active, source=None, state="stopped"))
     monkeypatch.setattr(facade, "_power", {"value": "standby"})
-    fake = RadioFake()
+    fake = Fake()
+    fake.statuses = {0x6F: radio_status()}
     br = MlBridge(BS9000, transport=fake, source_center=False)
     br.start()
     br.select_source("RADIO")
     assert wait(lambda: facade._active["source"] == "RADIO" and facade._power["value"] == "on")
-    assert fake.sent[0].body[-2:] == bytes([0x6F, Beo4.RADIO])
+    assert [t.body.hex() for t in connects(fake, 0x6F)] == ["c106010b000000450701026f0002010000"]
+    assert not any(decode_beo4(t) for t in fake.sent)
     assert facade.current_source()["name"] == "Radio"
     assert facade.now_metadata()["title"] == "Radio"
     assert [(c["name"], c["active"]) for c in facade.source_choices()] == [("CD", False), ("Radio", True)]
-    # a key on the radio is addressed to the radio, and audio is asked of it
+    # a key on the radio is addressed to the radio, and its sound is there
+    # already: connected to it, nothing more is asked
     br.press("skip")
     assert wait(lambda: fake.sent[-1].body[-2:] == bytes([0x6F, Beo4.STEP_UP]))
     br.request_audio()
-    assert wait(lambda: fake.sent[-1].body.hex() == "c106010b000000450701026f0002010000")
+    time.sleep(0.2)
+    assert len(connects(fake, 0x6F)) == 1
     # and a disc status takes the app back to the CD
     fake.inject(status(2, 1, 0x02, 0x2A))
     assert wait(lambda: facade._active["source"] is None and facade._active["cd"] == 2)
@@ -193,20 +210,27 @@ def test_the_app_picks_the_radio_from_the_source_list(monkeypatch):
     assert ("WebSocketEventSourceChange", facade.mozart_source("lineIn", "Radio", "lineIn")) in events
 
 
-def test_the_app_picking_the_discs_or_power_wakes_the_machine_on_its_first_source(monkeypatch):
-    """The key and the byte it is addressed to are the machine's own, and a
-    machine left on another source is taken back to its discs."""
+def test_the_app_picking_the_discs_connects_to_the_machine_s_first_source(monkeypatch):
+    """A machine left on another source is taken back to its discs, by
+    connecting to them and with no key."""
     monkeypatch.setattr(facade.notifier, "send", lambda name, data: None)
     monkeypatch.setattr(facade, "_active", dict(facade._active, source="RADIO"))
     fake = Fake()
+    fake.statuses = {BS9000.main.code: status(1, 1, 0x02, 0x2A)}
     br = MlBridge(BS9000, transport=fake, source_center=False)
+    br.start()
     monkeypatch.setattr(facade, "_ml", br)
-    h = object.__new__(facade.Handler)
-    h._send = lambda obj, code=200: None
-    h._activate(ClassicsAdapterProfile.REMOTE_SOURCE_ID)
-    assert fake.sent[-1].body[-2:] == bytes([BS9000.main.code, BS9000.main.select])
-    assert facade._active["source"] is None
-    assert facade.current_source()["type"] == {"value": "classicsAdapter"}
+    try:
+        h = object.__new__(facade.Handler)
+        h._send = lambda obj, code=200: None
+        h._activate(ClassicsAdapterProfile.REMOTE_SOURCE_ID)
+        assert wait(lambda: br.player.connected == BS9000.main.code)
+        assert [t.payload[1] for t in fake.sent if t.payload_type == 0x45] == [BS9000.main.code]
+        assert not any(decode_beo4(t) for t in fake.sent)
+        assert facade._active["source"] is None
+        assert facade.current_source()["type"] == {"value": "classicsAdapter"}
+    finally:
+        br.close()
 
 
 class Presses:
@@ -315,16 +339,14 @@ def test_a_standby_reported_while_the_machine_switches_source_is_the_switch(monk
     gone = []
     monkeypatch.setattr(facade, "go_standby", lambda from_app=True: gone.append(from_app))
 
-    class RadioFake(Fake):
-        def send(self, tg):
-            self.sent.append(tg)
-    fake = RadioFake()
+    fake = Fake()
+    fake.statuses = {0x6F: None}        # connected, the machine's own status sent by the test
     br = MlBridge(BS9000, transport=fake, source_center=False)
     br.start()
     fake.inject(status(1, 1, 0x02, 0x2A))
     assert wait(lambda: facade._active["state"] == "started")
     br.select_source("RADIO")
-    assert wait(lambda: any(decode_beo4(t)[0] == Beo4.RADIO for t in fake.sent if decode_beo4(t)))
+    assert wait(lambda: connects(fake, 0x6F))
     # between the two sources the machine says standby: not a standby
     fake.inject(status(1, 1, 0x06, 0x2A))
     time.sleep(0.3)
@@ -409,42 +431,6 @@ def test_go_then_digits_from_a_listener_is_a_track_and_a_digit_alone_a_disc(monk
     facade.listener_key(0x04)
     facade.listener_key(0x05)
     assert gone == [12, 7, 45]
-
-
-def test_the_recognizer_listening_by_itself_keeps_the_sound_on_the_bus(monkeypatch):
-    class Recognizer:
-        listening = True
-
-    class Out:
-        recognizer = Recognizer()
-
-        def listeners(self):
-            return []
-    monkeypatch.setattr(facade, "_beolink_out", Out())
-    br = MlBridge(BS9000, transport=Fake(), source_center=False)
-    assert br._listeners_present()
-    Out.recognizer.listening = False
-    assert not br._listeners_present()
-
-
-def test_nobody_keeps_the_machines_own_sound_on_the_bus_while_the_product_listens_to_another(monkeypatch):
-    class Recognizer:
-        listening = True
-
-    class Out:
-        recognizer = Recognizer()
-
-        def listeners(self):
-            return ["4545.1454530.00000002@products.bang-olufsen.com"]
-
-    class In:
-        listening_to = "2730.1200322.00000001@products.bang-olufsen.com"
-    monkeypatch.setattr(facade, "_beolink_out", Out())
-    monkeypatch.setattr(facade, "_beolink_in", In())
-    br = MlBridge(BS9000, transport=Fake(), source_center=False)
-    assert not br._listeners_present()
-    In.listening_to = None
-    assert br._listeners_present()
 
 
 def test_a_disc_said_to_play_is_stopped_once_the_machine_takes_the_network_source(monkeypatch):
@@ -674,13 +660,6 @@ def test_the_machine_s_radio_chosen_after_an_own_source_plays_and_is_the_product
     from beo_adapter import own_sources
     from beo_adapter.own_sources import OwnSource, OwnSources
 
-    class RadioFake(Fake):
-        def send(self, tg):
-            self.sent.append(tg)
-            k = decode_beo4(tg)
-            if k and k[0] == Beo4.RADIO:
-                self.inject(radio_status())
-
     own = {own_sources.RADIO: OwnSource(own_sources.RADIO, "Internet radio", "", own_sources.NONE)}
     profile = ClassicsAdapterProfile()
     profile.plain_sources = tuple(profile.plain_sources) + tuple(own_sources.plain_sources(own))
@@ -694,7 +673,8 @@ def test_the_machine_s_radio_chosen_after_an_own_source_plays_and_is_the_product
     monkeypatch.setattr(facade, "own_unrouted", facade.own_unrouted)
     gone = []
     monkeypatch.setattr(facade, "go_standby", lambda from_app=True: gone.append(from_app))
-    fake = RadioFake()
+    fake = Fake()
+    fake.statuses = {0x6F: radio_status()}
     br = MlBridge(BS9000, transport=fake, source_center=False)
     br.start()
     product = OwnSources(br, own, stations=radio.Stations(str(tmp_path / "radio.json")))
@@ -709,17 +689,21 @@ def test_the_machine_s_radio_chosen_after_an_own_source_plays_and_is_the_product
         assert wait(lambda: not br.machine_on())
         time.sleep(0.1)
         assert gone == [] and product.active == own_sources.RADIO
-        # the machine's radio: its key goes out, the own source stops, and
+        # the machine's radio: it is connected to, the own source stops, and
         # the radio is what the product plays once the machine says so
         assert facade.activate_source(facade.plain_source("RADIO").item_id)
-        assert wait(lambda: any(t.body[-2:] == bytes([0x6F, Beo4.RADIO]) for t in fake.sent))
+        assert wait(lambda: connects(fake, 0x6F))
         assert wait(lambda: br.player.state.source == 0x6F)
         assert wait(lambda: product.active is None)
         assert facade._active["source"] == "RADIO" and facade._power["value"] == "on"
         assert facade.own_unrouted() is False
+        # its sound is on the bus by the connection: asked for, nothing more goes out
+        assert wait(lambda: br.player.connected == 0x6F)
         product.request_audio()
-        assert wait(lambda: fake.sent[-1].body.hex() == "c106010b000000450701026f0002010000")
-        # the machine switched off now switches the product off with it
+        time.sleep(0.2)
+        assert [t.body.hex() for t in connects(fake, 0x6F)] == ["c106010b000000450701026f0002010000"]
+        # the machine switched off, once the switch is over, switches the product off with it
+        assert wait(lambda: br._switching.done())
         fake.inject(status(3, 4, 0x06, 0x2A))
         assert wait(lambda: gone == [False])
     finally:
@@ -727,7 +711,7 @@ def test_the_machine_s_radio_chosen_after_an_own_source_plays_and_is_the_product
         br.close()
 
 
-def test_the_discs_chosen_after_the_radio_are_asked_for_before_the_machine_says_so(monkeypatch):
+def test_the_discs_chosen_after_the_radio_are_connected_to_once(monkeypatch):
     monkeypatch.setattr(facade, "_active", dict(facade._active, source="RADIO", state="started"))
     monkeypatch.setattr(facade, "_power", {"value": "on"})
     fake = Fake()
@@ -735,12 +719,32 @@ def test_the_discs_chosen_after_the_radio_are_asked_for_before_the_machine_says_
     br.start()
     fake.inject(radio_status())
     assert wait(lambda: br.player.state.source == 0x6F)
-    # the app chooses the discs: the key goes out, and the sound is asked for
-    # at once, before the machine has said it is on them
+    # the app chooses the discs: connected to them, and the sound asked for
+    # meanwhile is that same connection, not a second one
     facade._active["source"] = None
-    br.wake()
+    br.select_source()
     br.request_audio()
     assert wait(lambda: any(t.body[7:8] == bytes([0x45]) for t in fake.sent))
+    time.sleep(0.3)
     asked = [t.body.hex() for t in fake.sent if t.body[7:8] == bytes([0x45])]
     assert asked == ["c106010b000000450701028d0002010000"]
     br.close()
+
+
+def test_everything_switched_off_by_the_television_switches_the_product_off(monkeypatch):
+    monkeypatch.setattr(facade, "_active", dict(facade._active, cd=1, source=None, state="started"))
+    monkeypatch.setattr(facade, "_power", {"value": "on"})
+    gone = []
+    monkeypatch.setattr(facade, "go_standby", lambda from_app=True: gone.append(from_app))
+    fake = Fake()
+    br = MlBridge(BS9000, transport=fake, source_center=False)
+    br.start()
+    try:
+        fake.inject(status(1, 1, 0x02, 0x2A))
+        assert wait(br.machine_on)
+        # the machine stops without saying standby; the video master's all-off follows
+        fake.inject(status(1, 1, 0x01, 0x20))
+        fake.inject(Telegram.from_body_hex("80c0010a000000110001"), delay=0.05)
+        assert wait(lambda: gone == [False])
+    finally:
+        br.close()

@@ -4,11 +4,10 @@ import time
 from dataclasses import replace
 
 from beo.masterlink.codec import Beo4, PlayState, Telegram, checksum, decode_beo4, PL_RELEASE
-from beo.masterlink import music_system
 from beo.masterlink.music_system import MusicSystem, OperationFailed
 from beo.masterlink.profiles import BS9000, MusicSystemProfile, Source
 
-from bus_support import wait_until
+from bus_support import master_answers, wait_until
 
 STATUS = bytearray.fromhex("83c10114008d008715048d0100000008010100ffff0201ffffffffffffffff1700")
 
@@ -25,22 +24,23 @@ def status(disc: int, track, state: int, mask: int, media: bool = True) -> Teleg
 
 
 class Machine:
-    """A tiny BeoSound 9000: answers presses with 0x87 the way the real one does.
+    """A tiny BeoSound 9000 as a link room sees it: it connects us to a
+    source as a master does, and answers keys with 0x87 the way the real one
+    does. A digit is a disc. Slot 3 is empty and is skipped silently; slot 6
+    is empty and the machine goes to disc 1 instead."""
 
-    A bare digit changes the disc while the machine is listening on CD. When it
-    is not, a digit counts only in the window that opens when CD is pressed
-    from standby. Slot 3 is empty and is skipped silently; slot 6 is empty and
-    the machine goes to disc 1 instead.
-    """
-
-    def __init__(self, listening: bool = True, slow_mechanics: bool = False):
+    def __init__(self, slow_mechanics: bool = False):
         self.disc, self.track, self.state = 1, 3, 0x02
-        self.listening = listening
         self.slow_mechanics = slow_mechanics      # the track comes later than any wait
-        self.cd_window = False
 
     def __call__(self, sent: Telegram):
-        if sent.payload_type == PL_RELEASE and sent.dst_source == 0x00:
+        if sent.payload_type == 0x45:
+            self.state = 0x02
+            return master_answers(sent, lambda code: status(self.disc, self.track, 0x02, 0x20))
+        answered = master_answers(sent)
+        if answered:
+            return answered
+        if sent.payload_type == PL_RELEASE:
             # off, answered with the playing state byte, no change bits and no media flag
             self.state = 0x06
             return [status(self.disc, self.track, 0x02, 0x00, media=False)]
@@ -48,14 +48,6 @@ class Machine:
         if not k:
             return []
         key = k[0]
-        if key == Beo4.STANDBY:
-            self.state = 0x06
-            self.cd_window = False
-            return [status(self.disc, self.track, 0x06, 0x20)]
-        if key == Beo4.CD:
-            self.cd_window = self.state == 0x06
-            self.state = 0x02
-            return [status(self.disc, self.track, 0x02, 0x20)]
         if key in (Beo4.STEP_UP, Beo4.STEP_DOWN):
             self.track += 1 if key == Beo4.STEP_UP else -1
             return [status(self.disc, self.track, self.state, 0x08),
@@ -66,9 +58,7 @@ class Machine:
         if key == Beo4.PLAY:
             self.state = 0x02
             return [status(self.disc, self.track, 0x02, 0x20)]
-        if 1 <= int(key) <= 6 and (self.cd_window or (self.listening and self.state == 0x02)):
-            direct = not self.cd_window
-            self.cd_window = False
+        if 1 <= int(key) <= 6 and self.state == 0x02:
             if int(key) == 3:
                 return []
             if int(key) == 6:
@@ -78,24 +68,21 @@ class Machine:
             self.disc, self.track = int(key), 1
             if self.slow_mechanics:
                 return [status(self.disc, None, 0x02, 0x0A), status(self.disc, None, 0x02, 0x00)]
-            if direct:
-                # new disc with the old track first, the first track once the mechanics are done
-                return [status(self.disc, old_track, 0x02, 0x02), status(self.disc, 1, 0x02, 0x08)]
-            return [status(self.disc, None, 0x02, 0x02), status(self.disc, 1, 0x02, 0x08)]
+            # new disc with the old track first, the first track once the mechanics are done
+            return [status(self.disc, old_track, 0x02, 0x02), status(self.disc, 1, 0x02, 0x08)]
         return []
 
 
-def quick(standby_delay_s: float = 0.02) -> MusicSystemProfile:
+def quick() -> MusicSystemProfile:
     """The 9000 with its waits cut down to what a test can sit through."""
-    return replace(BS9000, discs=replace(BS9000.discs, standby_delay_s=standby_delay_s, digit_delay_s=0.01,
-                                         confirm_timeout_s=1.0, digit_timeout_s=0.1))
+    return replace(BS9000, discs=replace(BS9000.discs, digit_delay_s=0.01, confirm_timeout_s=1.0))
 
 
-def make(fake_bus, listening: bool = True, standby_delay_s: float = 0.02, slow_mechanics: bool = False):
+def make(fake_bus, slow_mechanics: bool = False):
     bus, tr = fake_bus
-    m = Machine(listening, slow_mechanics)
+    m = Machine(slow_mechanics)
     tr.responder = m
-    p = MusicSystem(bus, quick(standby_delay_s), digit_gap_s=0.0, press_timeout_s=1.0)
+    p = MusicSystem(bus, quick(), digit_gap_s=0.0, press_timeout_s=1.0)
     p.start()
     return p, m, tr
 
@@ -109,7 +96,7 @@ def test_next_confirmed_by_status_and_echo_deduped(fake_bus):
     assert len([c for c in changes if c.track == 4]) == 1      # echo did not fire twice
 
 
-def test_standby_releases_the_machine_and_takes_its_status_as_the_answer(fake_bus):
+def test_standby_without_a_link_releases_the_machine_and_takes_its_status_as_the_answer(fake_bus):
     p, m, tr = make(fake_bus)
     st = p.standby().result(timeout=2)        # the answer reads as an echo and still counts
     assert st.play_state == PlayState.STANDBY
@@ -121,25 +108,20 @@ def keys_sent(tr):
     return [decode_beo4(t)[0] for t in tr.sent if decode_beo4(t)]
 
 
-def test_select_disc_by_a_bare_digit(fake_bus):
+def test_select_disc_connects_to_the_discs_and_sends_the_digit_as_a_key_for_them(fake_bus):
     p, m, tr = make(fake_bus)
     st = p.select_disc(2).result(timeout=3)
     assert st.disc == 2
     assert keys_sent(tr) == [Beo4.DIGIT_2]
+    assert [t for t in tr.sent if decode_beo4(t)][0].body.hex() == "c106010a0000000d0201" + "8d02"
+    assert p.connected == 0x8D
 
 
 def test_a_disc_named_before_its_track_is_selected(fake_bus):
     p, m, tr = make(fake_bus, slow_mechanics=True)
     st = p.select_disc(2).result(timeout=3)
     assert st.disc == 2
-    assert keys_sent(tr) == [Beo4.DIGIT_2]          # no standby route
-
-
-def test_select_disc_falls_back_to_the_standby_route(fake_bus):
-    p, m, tr = make(fake_bus, listening=False)
-    st = p.select_disc(2).result(timeout=3)
-    assert st.disc == 2 and st.track == 1
-    assert keys_sent(tr) == [Beo4.DIGIT_2, Beo4.STANDBY, Beo4.CD, Beo4.DIGIT_2]
+    assert keys_sent(tr) == [Beo4.DIGIT_2]
 
 
 def test_select_empty_slot_reports_failure(fake_bus):
@@ -150,10 +132,10 @@ def test_select_empty_slot_reports_failure(fake_bus):
         assert False, "expected OperationFailed"
     except OperationFailed as e:
         assert "disc 3" in str(e)
-    assert keys_sent(tr) == [Beo4.DIGIT_3, Beo4.STANDBY, Beo4.CD, Beo4.DIGIT_3]
+    assert keys_sent(tr) == [Beo4.DIGIT_3]
 
 
-def test_a_skipped_slot_does_not_take_the_standby_route(fake_bus):
+def test_a_skipped_slot_is_a_failure(fake_bus):
     p, m, tr = make(fake_bus)
     f = p.select_disc(6)
     try:
@@ -165,17 +147,17 @@ def test_a_skipped_slot_does_not_take_the_standby_route(fake_bus):
 
 
 def test_last_wins_for_absolute_operations(fake_bus):
-    # the first route is slow enough to be superseded
-    p, m, tr = make(fake_bus, listening=False, standby_delay_s=0.3)
-    f2 = p.select_disc(2)
+    p, m, tr = make(fake_bus)
+    f3 = p.select_disc(3)               # an empty slot: it waits, and is superseded
+    time.sleep(0.2)
     f5 = p.select_disc(5)
-    assert f2.cancelled() or f2.exception(timeout=3) is not None
+    assert f3.cancelled() or f3.exception(timeout=3) is not None
     assert f5.result(timeout=3).disc == 5
 
 
 def test_stop_clears_queue(fake_bus):
-    p, m, tr = make(fake_bus, listening=False, standby_delay_s=0.3)
-    fdisc = p.select_disc(2)
+    p, m, tr = make(fake_bus)
+    fdisc = p.select_disc(3)
     fnext = p.next()
     fstop = p.stop()
     assert fstop.result(timeout=3).play_state == PlayState.STOP
@@ -263,8 +245,6 @@ def test_the_keys_of_a_queued_operation_go_to_the_first_source(fake_bus):
     p.start()
     p.next().result(timeout=2)
     assert tr.sent[-1].body[-2:] == bytes([0x79, Beo4.STEP_UP])
-    p.request_distribution()
-    assert wait_until(lambda: tr.sent[-1].body.hex() == "c106010b00000045070102790002010000")
 
 
 def test_a_repeated_status_is_told_again_while_the_product_disagrees(fake_bus):
@@ -304,39 +284,110 @@ def test_a_switched_off_machine_repeating_its_source_stays_off(fake_bus):
     assert wait_until(lambda: p.state.is_playing)
 
 
-def cd_from_radio(tr, starts_by_itself: bool):
-    """A 9000 on the radio: the CD key brings it to the disc, which starts by
-    itself, a moment later, only when asked to; PLAY starts it."""
+def connect_answers(tr, signals):
+    """A master that answers the connection with `signals`, a list of 0x44
+    telegrams, and the key and the presence question as a master does."""
     def answer(sent):
-        k = decode_beo4(sent)
-        if not k:
+        if sent.payload_type == 0x45:
+            for i, tg in enumerate(signals):      # in order, a little apart
+                tr.inject(tg, delay=0.02 * (i + 1))
             return []
-        if k[0] == Beo4.CD:
-            if starts_by_itself:
-                tr.inject(status(1, 1, 0x02, 0x08), delay=0.1)
-            return [status(1, None, 0x02, 0x08, media=False)]
-        if k[0] == Beo4.PLAY:
-            return [status(1, 1, 0x02, 0x08)]
-        return []
+        return master_answers(sent)
     return answer
 
 
-def test_back_on_the_discs_a_standing_disc_is_started(fake_bus, monkeypatch):
-    monkeypatch.setattr(music_system, "DISC_START_S", 0.1)
+def radio_status() -> Telegram:
+    raw = bytearray(STATUS)
+    raw[10], raw[15], raw[21] = 0x6F, 0x20, 0x02
+    raw[-2] = checksum(bytes(raw[:-2]))
+    return Telegram.parse(bytes(raw))
+
+
+def test_a_source_is_connected_to_with_the_key_and_no_source_key(fake_bus):
+    from bus_support import connected
     bus, tr = fake_bus
-    tr.responder = cd_from_radio(tr, starts_by_itself=False)
+    tr.responder = connect_answers(tr, [connected(0x6F), radio_status()])
+    p = MusicSystem(bus, quick(), press_timeout_s=1.0)
+    p.start()
+    p.select_source(BS9000.source("RADIO")).result(timeout=3)
+    assert [t.hex for t in tr.sent[:4]] == [
+        "8006010b0000005c010101f100",                  # the key asked of everyone
+        "c106010a0000005c0104013400",                  # and acknowledged to the one that gave it
+        "c106010b0000000403040a0100e900",              # the master there?
+        "c106010b000000450701026f0002010000" + "94" + "00",   # connect to the radio
+    ]
+    assert keys_sent(tr) == []
+    assert p.lock.held
+
+
+def test_the_master_leaving_a_source_is_answered_with_a_standby_of_that_link(fake_bus):
+    from bus_support import connected
+    bus, tr = fake_bus
+    left = Telegram.build(0x06, 0xC1, 0x14, 0x44,
+                          bytes.fromhex("026f000201000201000000038d"), flag=0x07)
+    tr.responder = connect_answers(tr, [left, connected(0x8D), status(1, 1, 0x02, 0x20)])
     p = MusicSystem(bus, quick(), press_timeout_s=1.0)
     p.start()
     p.select_source(BS9000.main).result(timeout=3)
-    assert keys_sent(tr) == [Beo4.CD, Beo4.PLAY]
-    assert p.state.track == 1
+    standby = [t for t in tr.sent if t.payload_type == 0x10]
+    assert [t.body.hex() for t in standby] == ["c106010a00000010030301" + "0002"]
 
 
-def test_a_disc_that_starts_by_itself_is_left_to_it(fake_bus, monkeypatch):
-    monkeypatch.setattr(music_system, "DISC_START_S", 0.3)
+def test_a_refused_connection_is_a_failure_with_its_reason(fake_bus):
     bus, tr = fake_bus
-    tr.responder = cd_from_radio(tr, starts_by_itself=True)
+    refused = Telegram.build(0x06, 0xC1, 0x14, 0x44, bytes.fromhex("026f3000"), flag=0x09)
+    tr.responder = connect_answers(tr, [refused])
     p = MusicSystem(bus, quick(), press_timeout_s=1.0)
     p.start()
+    try:
+        p.select_source(BS9000.source("RADIO")).result(timeout=3)
+        assert False, "a refusal must fail"
+    except OperationFailed as e:
+        assert "refused" in str(e) and "3000" in str(e)
+    assert keys_sent(tr) == []
+
+
+def test_an_unanswered_connection_is_asked_twice_and_then_fails_without_a_key(fake_bus):
+    bus, tr = fake_bus
+    tr.responder = connect_answers(tr, [])
+    p = MusicSystem(bus, quick(), press_timeout_s=1.0, source_timeout_s=0.2)
+    p.start()
+    try:
+        p.select_source(BS9000.source("RADIO")).result(timeout=5)
+        assert False, "silence must fail"
+    except OperationFailed as e:
+        assert "twice" in str(e)
+    assert len([t for t in tr.sent if t.payload_type == 0x45]) == 2
+    assert keys_sent(tr) == []
+
+
+def test_standby_with_a_link_releases_the_link(fake_bus):
+    p, m, tr = make(fake_bus)
     p.select_source(BS9000.main).result(timeout=3)
-    assert keys_sent(tr) == [Beo4.CD]
+    assert p.standby().result(timeout=2).play_state == PlayState.STANDBY
+    assert tr.sent[-1].body.hex() == "c106010a0000001102020100"
+    assert p.connected is None
+
+
+def test_keys_go_as_keys_for_the_connected_source_and_as_a_remote_s_keys_without_a_link(fake_bus):
+    p, m, tr = make(fake_bus)
+    p.next().result(timeout=2)
+    assert [t.payload_type for t in tr.sent if decode_beo4(t)] == [0x20]
+    p.select_source(BS9000.main).result(timeout=3)
+    p.next().result(timeout=2)
+    assert [t.payload_type for t in tr.sent if decode_beo4(t)] == [0x20, 0x0D]
+
+
+def test_the_link_follows_the_master(fake_bus):
+    from bus_support import connected
+    p, m, tr = make(fake_bus)
+    p.select_source(BS9000.main).result(timeout=3)
+    # another room moves the master to the radio, and us with it
+    tr.inject(Telegram.build(0x06, 0xC1, 0x14, 0x44, bytes.fromhex("028d000201000201000000036f"), flag=0x07))
+    assert wait_until(lambda: p.connected == 0x6F)
+    tr.inject(connected(0x8D))
+    assert wait_until(lambda: p.connected == 0x8D)
+    # everything off on the bus ends it
+    tr.inject(Telegram.from_body_hex("80c0010a000000110001"))
+    assert wait_until(lambda: p.connected is None)
+    assert not any(t.payload_type == 0x10 for t in tr.sent)      # nothing answered when not asked

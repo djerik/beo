@@ -16,7 +16,8 @@ Telegram layout:
     byte 07  PAYLOAD TYPE
     byte 08  payload length
     byte 09  header flag  not a constant: 01 on requests, 02 on Beo4 presses,
-                          the reply subtype on 0x08 answers
+                          the reply subtype on 0x08 answers, the lock step
+                          on 0x5c
     byte 10..n-3  payload
     byte n-2 checksum     sum of all preceding bytes & 0xff
     byte n-1 00           end of telegram
@@ -51,13 +52,17 @@ CMD, REQ, RESP, DISPLAY = 0x0A, 0x0B, 0x14, 0x2C
 TYPE_NAMES = {0x0A: "COMMAND", 0x0B: "REQUEST", 0x14: "RESPONSE", 0x2C: "DISPLAY", 0x5E: "CONFIG"}
 
 # Payload types (byte 07)
+PL_MASTER_PRESENT = 0x04
 PL_DISTRIBUTED_SOURCE = 0x08
 PL_BEO4_KEY = 0x0D
 PL_STANDBY = 0x10
 PL_RELEASE = 0x11
 PL_MLGW_BEO4 = 0x20
 PL_CLOCK = 0x40
+PL_LINK_CONNECT_STATUS = 0x44
+PL_LINK_CONNECT = 0x45
 PL_NAK = 0x50
+PL_LOCK_MANAGER = 0x5C
 PL_DISTRIBUTION_REQUEST = 0x6C
 PL_STATUS_INFO = 0x87
 
@@ -101,7 +106,7 @@ class Beo4(enum.IntEnum):
     VOLUME_UP = 0x60
     VOLUME_DOWN = 0x64
     KEY_RELEASE = 0x7E
-    MUTE = 0x6C
+    MUTE = 0x0D
     TV = 0x80
     RADIO = 0x81
     V_AUX = 0x82
@@ -212,9 +217,11 @@ class Telegram:
     def is_heartbeat(self) -> bool: return self.raw == HEARTBEAT
 
     def __str__(self) -> str:
-        return "%s -> %s %s pl=%02x %s" % (
+        lock = decode_lock(self)
+        return "%s -> %s %s pl=%02x%s %s" % (
             ADDR_NAMES.get(self.frm, "%02x" % self.frm), ADDR_NAMES.get(self.to, "%02x" % self.to),
-            TYPE_NAMES.get(self.typ, "%02x" % self.typ), self.payload_type, self.raw.hex(" "))
+            TYPE_NAMES.get(self.typ, "%02x" % self.typ), self.payload_type,
+            " " + lock if lock else "", self.raw.hex(" "))
 
 
 # What a 0x20 key press is aimed at: an audio product, a video product, and
@@ -237,22 +244,86 @@ def beo4_press(key: int, *, source: int = SRC_CD, frm: int = LINK_NODE, to: int 
 
 
 def link_room_source_request(source: int = SRC_CD, *, to: int = AUDIO_MASTER) -> Telegram:
-    """Ask a master, as a link room, to DISTRIBUTE a source on the bus.
+    """Connect to a master's source, as a link room: the master switches to it,
+    starts it and puts its sound on the ML pairs, and answers with 0x44.
 
-    A Beo4 source press selects the source locally on the audio master; only a link-room
-    request makes it put the audio onto the ML pairs. Without it the ADC sees
-    silence and, because the HiFiBerry card is clocked by the MDT, arecord
-    delivers no samples at all.
+    This, and not the source's key, is how a link room changes source: a key
+    selects the source on the master and leaves a disc standing still.
+    Without the sound on the pairs the ADC sees silence and, because the
+    HiFiBerry card is clocked by the MDT, arecord delivers no samples at all.
 
         c1 06 01 0b 00 00 00 45 07 01 | 02 <source> 00 02 01 00 00
+
+    02 is the audio link, 00 after the source asks for no channel or track
+    of its own, 01 00 is audio on and video off.
     """
-    return Telegram.build(to, LINK_NODE, REQ, 0x45,
+    return Telegram.build(to, LINK_NODE, REQ, PL_LINK_CONNECT,
                           bytes([0x02, source & 0xFF, 0x00, 0x02, 0x01, 0x00, 0x00]), flag=0x01)
+
+
+# The class a product gives itself in the presence question: a link room.
+CLASS_LINK = 0x0A
+
+
+def master_present_question(to: int = AUDIO_MASTER, *, frm: int = LINK_NODE) -> Telegram:
+    """Whether the master is there, asked before connecting to its source.
+    The master answers with a 0x04 response of its own class.
+
+        c1 06 01 0b 00 00 00 04 03 04 | 0a 01 00
+    """
+    return Telegram.build(to, frm, REQ, PL_MASTER_PRESENT, bytes([CLASS_LINK, 0x01, 0x00]), flag=0x04)
+
+
+def link_connect_standby(to: int, link: bytes, *, frm: int = LINK_NODE) -> Telegram:
+    """STANDBY (0x10) of the link to a source the master has just left: the
+    answer to a 0x44 that says the source was disconnected. `link` is the
+    three bytes that 0x44 carries for it (payload bytes 4-6), sent back as
+    they came.
+
+        c1 06 01 0a 00 00 00 10 03 03 | <three bytes>
+    """
+    return Telegram.build(to, frm, CMD, PL_STANDBY, bytes(link[:3]), flag=0x03)
+
+
+@dataclass(frozen=True)
+class LinkConnectStatus:
+    """A master's 0x44 answer: CONNECTED (05) to a source, DISCONNECTED (07)
+    from one as it goes to another, or REFUSED (09) with a reason."""
+    signal: int
+    source: int
+    payload: bytes
+
+    CONNECTED, DISCONNECTED, REFUSED = 0x05, 0x07, 0x09
+
+    @property
+    def link(self) -> bytes:
+        """The three bytes a STANDBY of this link sends back."""
+        return self.payload[4:7]
+
+    @property
+    def new_source(self) -> Optional[int]:
+        """The source a DISCONNECTED names as the one the master went to,
+        when it is the long form that carries it."""
+        return self.payload[12] if len(self.payload) >= 13 else None
+
+    @property
+    def reason(self) -> bytes:
+        """What a refusal gives as its reason."""
+        return self.payload[2:4]
+
+
+def decode_link_connect_status(t: Telegram) -> Optional[LinkConnectStatus]:
+    """0x44 as a response: the signal is the header flag, the source the
+    second payload byte."""
+    if t.payload_type != PL_LINK_CONNECT_STATUS or t.typ != RESP or len(t.payload) < 2:
+        return None
+    return LinkConnectStatus(t.flag, t.payload[1], t.payload)
 
 
 def release_audio_master(frm: int = LINK_NODE) -> Telegram:
     """RELEASE (0x11) with no source: the audio master lets go of everything and
-    switches off, display included.
+    switches off, display included, whoever else listens. For a machine we
+    have no link to: one that plays by itself, or a network source.
 
         c1 06 01 0a 00 00 00 11 00 01
 
@@ -261,6 +332,23 @@ def release_audio_master(frm: int = LINK_NODE) -> Telegram:
     sources only stops playback and leaves the display on.
     """
     return Telegram.build(AUDIO_MASTER, frm, CMD, PL_RELEASE, b"", flag=0x01)
+
+
+def link_standby(to: int = AUDIO_MASTER, *, frm: int = LINK_NODE) -> Telegram:
+    """RELEASE (0x11) of the link room: the master lets go of it, and switches
+    off when nobody else listens.
+
+        c1 06 01 0a 00 00 00 11 02 02 | 01 00       audio link, no video link
+    """
+    return Telegram.build(to, frm, CMD, PL_RELEASE, bytes([0x01, 0x00]), flag=0x02)
+
+
+def source_control(key: int, source: int, *, to: int = AUDIO_MASTER, frm: int = LINK_NODE) -> Telegram:
+    """A key for the source a link room is connected to.
+
+        c1 06 01 0a 00 00 00 0d 02 01 | <source> <key>
+    """
+    return Telegram.build(to, frm, CMD, PL_BEO4_KEY, bytes([source & 0xFF, int(key) & 0xFF]), flag=0x01)
 
 
 def request(payload_type: int, *, frm: int = LINK_NODE, to: int = AUDIO_MASTER) -> Telegram:
@@ -364,15 +452,53 @@ def decode_nak(t: Telegram) -> Optional[bytes]:
     return t.raw[9:-2]
 
 
-def is_global_release(t: Telegram) -> bool:
-    """The audio master's own "all off": `80 c1 01 0a 00 00 00 11 00 01`.
+# The lock: one key on the bus, which a product must hold to change what is
+# distributed or to control a source (another source, another track). The
+# step travels in the header flag (byte 09) and the payload is a single 01.
+# Whoever wants the key asks everyone, the holder hands it over, the new
+# holder acknowledges; when nobody answers, the key is declared lost and a
+# master makes a new one.
+LOCK_REQUEST, LOCK_TRANSFER, LOCK_REFUSED, LOCK_NEW_MANAGER, LOCK_LOST = 0x01, 0x02, 0x03, 0x04, 0x05
+LOCK_STEPS = {LOCK_REQUEST: "REQUEST_KEY", LOCK_TRANSFER: "KEY_TRANSFER",
+              LOCK_REFUSED: "KEY_TRANSFER_IMPOSSIBLE", LOCK_NEW_MANAGER: "NEW_LOCK_MANAGER",
+              LOCK_LOST: "KEY_LOST"}
 
-    It follows a Beo4 STANDBY sent from the MLGW address (0xF0), and
-    distribution stops at the same moment. A STANDBY sent from a link node
-    (0x06) only produces RELEASE telegrams to the source center and the master
-    keeps playing — a link room's standby is the link room's, not the master's.
+_LOCK_TYPES = {LOCK_REQUEST: REQ, LOCK_TRANSFER: RESP, LOCK_REFUSED: RESP,
+               LOCK_NEW_MANAGER: CMD, LOCK_LOST: CMD}
+
+
+def lock_telegram(step: int, to: int, *, frm: int = LINK_NODE) -> Telegram:
+    """One step of the lock: the request goes to everyone as a request, the
+    holder's answer back as a response, the acknowledgement and the lost key
+    as commands.
+
+        80 06 01 0b 00 00 00 5c 01 01 | 01     REQUEST_KEY
+        06 c1 01 14 00 00 00 5c 01 02 | 01     KEY_TRANSFER, 03 when it cannot be given
+        c1 06 01 0a 00 00 00 5c 01 04 | 01     NEW_LOCK_MANAGER
     """
-    return t.to == TO_ALL and t.frm == AUDIO_MASTER and t.typ == CMD and t.payload_type == PL_RELEASE
+    return Telegram.build(to, frm, _LOCK_TYPES[step], PL_LOCK_MANAGER, b"\x01", flag=step)
+
+
+def decode_lock(t: Telegram) -> Optional[str]:
+    """0x5c: the lock step a telegram carries, by name, or its byte when unknown."""
+    if t.payload_type != PL_LOCK_MANAGER:
+        return None
+    return LOCK_STEPS.get(t.flag, "LOCK_%02x" % t.flag)
+
+
+def is_global_release(t: Telegram) -> bool:
+    """A master's "all off" to everyone: `80 c1 01 0a 00 00 00 11 00 01`, or
+    the same from the video master when the television switches everything
+    off.
+
+    The audio master sends it after a Beo4 STANDBY sent from the MLGW address
+    (0xF0), and distribution stops at the same moment. A STANDBY sent from a
+    link node (0x06) only produces RELEASE telegrams to the source center and
+    the master keeps playing — a link room's standby is the link room's, not
+    the master's.
+    """
+    return (t.to == TO_ALL and t.frm in (AUDIO_MASTER, VIDEO_MASTER) and t.typ == CMD
+            and t.payload_type == PL_RELEASE)
 
 
 def decode_distributed_source(t: Telegram) -> Optional[int]:

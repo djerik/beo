@@ -20,6 +20,15 @@ the application share one version.
   at or as the product's copy over http, and the log says when and by whom
   the copy is fetched. It is there to find out which of them show the copy
   and how much sooner.
+- **The lock on the bus is named in the log.** Telegrams that pass the key a
+  product must hold to change source or track say which step they are
+  (asking for the key, handing it over, acknowledging it, refusing it, the
+  key lost), so a key press the machine is slow to carry out can be seen
+  waiting for the key.
+- **The product holds the key on the bus when it changes source.** It asks
+  everyone for it, keeps it afterwards, and hands it to whoever asks next
+  unless it is changing source at that moment. When nobody answers, the key
+  is declared lost and, after five tries, made the product's own.
 
 ### Changed
 
@@ -50,12 +59,36 @@ the application share one version.
 - **The update failed with "Permission denied" on `.git`.** A git run with
   sudo in the clone left files only root could write. The update gives them
   back to the clone's owner before it fetches.
-- **The CD did not start after the radio.** Choosing the discs after the
-  machine's radio sent the key for the CD and then asked the machine for the
-  radio's sound for the link room, from what the machine had said last. The
-  machine showed the disc but left it standing still, with nothing on the
-  digital output, until it was put in standby. The sound is now asked for from
-  the source just chosen.
+- **The CD did not start after the radio.** The product changed the
+  machine's source with the source's key, which only selects it: the machine
+  showed the disc and left it standing still, with nothing on the digital
+  output, until it was put in standby. Toward the machine the product is now
+  a link room, and does only what a link room does:
+  - **It connects to a source.** That is how it switches the machine on,
+    and over to another source. It takes the key on the bus, asks whether
+    the machine is there, asks to be connected and waits for the machine to
+    say it is. When the machine says it left the old source, the product
+    answers with a standby of that link. A connection the machine does not
+    answer is asked for once more and then reported as failed.
+  - **It sends keys for the source it is connected to,** with the key on the
+    bus, and as a remote's keys when it is not connected.
+  - **It releases its link to switch off.** The machine then switches off
+    when nobody else listens.
+
+  Which source it is connected to is the machine's word, which also follows
+  another room moving the machine to another source. Gone with it:
+  - the source key when the product is switched on or the discs are chosen
+  - the request for the machine's sound sent after it, and every few
+    seconds after that while anyone listened
+  - PLAY for a disc that stood still
+  - the route through standby to choose a disc; a disc that does not come
+    is now a failure
+
+  Not tried on the machine yet.
+- **Everything switched off from the television left the product on.** The
+  television's all-off on the bus was not taken as one, so the product stayed
+  on and asked the machine for its sound again, which switched the machine
+  back on. Not tried on the machine yet.
 - **The About page in the app was empty.** The network answer lacked what
   the page reads, which threw inside the app and left every row out. It now
   says which interface is in use and its address, so the page shows the IP

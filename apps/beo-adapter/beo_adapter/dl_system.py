@@ -79,11 +79,8 @@ class DatalinkSystem(facade.MlBackend):
         else:
             log.info("the music system has no key for %s", key)
 
-    def wake(self) -> None:
-        self.select_source(self.profile.sources[0].key)
-
-    def select_source(self, slot) -> None:
-        source = self.profile.source(slot)
+    def select_source(self, slot=None) -> None:
+        source = self.profile.sources[0] if slot is None else self.profile.source(slot)
         if source is None:
             log.warning("the music system has no source %s", slot)
             return

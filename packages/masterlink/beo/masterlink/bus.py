@@ -312,11 +312,15 @@ class MlBus:
     def press(self, key: int, *, source: int = 0x8D, frm: int = 0x06, to: int = 0xC1,
               gap_s: Optional[float] = None, dest: int = 0x01) -> None:
         """A Beo4 press, never closer than press_gap_s (or gap_s) to the previous one."""
+        self.press_telegram(beo4_press(key, source=source, frm=frm, to=to, dest=dest), gap_s=gap_s)
+
+    def press_telegram(self, telegram: Telegram, *, gap_s: Optional[float] = None) -> None:
+        """A key in a telegram of its own, paced like any press."""
         gap = self.press_gap_s if gap_s is None else gap_s
         wait = self._last_press + gap - time.monotonic()
         if wait > 0:
             time.sleep(wait)
-        self.send(beo4_press(key, source=source, frm=frm, to=to, dest=dest))
+        self.send(telegram)
         self._last_press = time.monotonic()
 
     def expect(self, pred: Callable[[Telegram], bool]) -> "Waiter":
