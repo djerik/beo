@@ -5,6 +5,8 @@ the application share one version.
 
 ## Unreleased
 
+## 0.6.1 — 2026-12-29
+
 ### Added
 
 - **A tone as an input.** `tone:<Hz>` can be the input of a source, so a test
