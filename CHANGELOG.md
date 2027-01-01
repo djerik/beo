@@ -5,6 +5,8 @@ the application share one version.
 
 ## Unreleased
 
+## 0.6.2 — 2027-01-01
+
 ### Added
 
 - **The log says when the machine waits for a television.** A machine set
