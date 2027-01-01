@@ -391,3 +391,23 @@ def test_the_link_follows_the_master(fake_bus):
     tr.inject(Telegram.from_body_hex("80c0010a000000110001"))
     assert wait_until(lambda: p.connected is None)
     assert not any(t.payload_type == 0x10 for t in tr.sent)      # nothing answered when not asked
+
+
+def test_a_machine_waiting_for_a_video_master_nobody_answers_says_so_once(fake_bus, monkeypatch, caplog):
+    from beo.masterlink import music_system
+    monkeypatch.setattr(music_system, "VIDEO_MASTER_ANSWER_S", 0.05)
+    p, m, tr = make(fake_bus)
+    question = Telegram.from_body_hex("c0c1010b000000040304010200")
+    answer = Telegram.from_body_hex("c1c00114000000040304020101")
+    with caplog.at_level("WARNING", logger="beo.masterlink.music_system"):
+        tr.inject(question, delay=0.01)
+        tr.inject(answer, delay=0.02)
+        time.sleep(0.2)
+        assert "option 1" not in caplog.text            # a video master answered
+        tr.inject(question)
+        time.sleep(0.2)
+        assert caplog.text.count("option 1") == 1
+        tr.inject(question)
+        time.sleep(0.2)
+        assert caplog.text.count("option 1") == 1       # said once, not on every question
+    p.close()

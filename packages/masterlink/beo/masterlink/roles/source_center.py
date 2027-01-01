@@ -71,6 +71,9 @@ def _ascii(s: str, n: Optional[int] = None) -> bytes:
 DISPLAY_TEXT_MAX = 15
 DISPLAY_WIDTH = 12
 DISPLAY_LINE_MAX = 64
+# How long after another product last spoke as Source Center our text stays
+# off the display, so that the two do not write over each other.
+OTHER_CENTER_S = 60.0
 
 
 def _display_text(s: str, n: int = DISPLAY_TEXT_MAX) -> bytes:
@@ -84,8 +87,14 @@ def _display_text(s: str, n: int = DISPLAY_TEXT_MAX) -> bytes:
 class SourceCenter:
     def __init__(self, bus: MlBus, *, auto_announce: bool = True, gap_s: float = 0.25,
                  clock_interval_s: float = 1800.0, page_s: float = 4.0,
-                 scroll_step_s: Optional[float] = 0.2, scroll_hold_s: float = 2.0):
+                 scroll_step_s: Optional[float] = 0.2, scroll_hold_s: float = 2.0,
+                 serves: bool = True):
         self.bus = bus
+        # Whether N.MUSIC and N.RADIO are ours to answer for. Without them,
+        # only the display is written: the machine shows text sent for the
+        # source it plays, whoever is the Source Center.
+        self.serves = serves
+        self._other_center_at = float("-inf")
         self.auto_announce = auto_announce
         self.gap_s = gap_s
         self.clock_interval_s = clock_interval_s
@@ -125,7 +134,12 @@ class SourceCenter:
 
     # ------------------------------------------------------------ bus in
     def _on_telegram(self, tg: Telegram) -> None:
-        if tg.to not in (SOURCE_CENTER, 0xC3):
+        if tg.frm == SOURCE_CENTER and not self._ours(tg):
+            if not self._other_center():
+                log.warning("another product speaks as Source Center: no text of ours on the display")
+            self._other_center_at = time.monotonic()
+            return
+        if not self.serves or tg.to != SOURCE_CENTER:
             return
         name = self._name(tg.dst_source)
         if tg.typ == REQ and tg.payload_type == PL_DISTRIBUTION_REQUEST and name:
@@ -173,7 +187,7 @@ class SourceCenter:
         src = SOURCES[source]
 
         def pred(tg: Telegram) -> bool:
-            return (tg.to in (SOURCE_CENTER, 0xC3) and tg.typ == REQ
+            return (tg.to == SOURCE_CENTER and tg.typ == REQ
                     and tg.payload_type == PL_DISTRIBUTION_REQUEST and tg.dst_source == src)
         with self.bus.expect(pred) as w:
             self.bus.send(beo4_press(WAKE_KEY[source], source=0x6F, frm=SOURCE_CENTER))
@@ -237,9 +251,19 @@ class SourceCenter:
             except Exception:
                 log.exception("display text failed")
 
+    def _ours(self, tg: Telegram) -> bool:
+        sent_by_us = getattr(self.bus, "sent_by_us", None)
+        return sent_by_us is not None and sent_by_us(tg)
+
+    def _other_center(self) -> bool:
+        """Whether another product has spoken as Source Center lately."""
+        return time.monotonic() - self._other_center_at < OTHER_CENTER_S
+
     def _run_display(self) -> None:
         """Send the lines in turn until they change or their source stops:
         the active network source's, or else those for the machine's own."""
+        if self._other_center():
+            return
         source, own = self.active, self.own
         if source is not None:
             md = self.metadata[source]
@@ -258,7 +282,7 @@ class SourceCenter:
             for line in lines:
                 for text, hold in self._frames(line):
                     if (self.active != source or self.own != own or self._stop.is_set()
-                            or self._display_changed.is_set()):
+                            or self._display_changed.is_set() or self._other_center()):
                         return
                     self.bus.send(self.display_text(code, text))
                     if still or self._display_changed.wait(hold):

@@ -24,12 +24,13 @@ Framing facts:
 """
 from __future__ import annotations
 
+import collections
 import logging
 import os
 import queue
 import threading
 import time
-from typing import Callable, List, Optional
+from typing import Callable, Deque, List, Optional, Tuple
 
 from .codec import Telegram, TelegramError, beo4_press, HEARTBEAT
 
@@ -277,6 +278,9 @@ class MlBus:
         self._lock = threading.Lock()
         self._last_send = 0.0
         self._last_press = 0.0
+        # What we sent lately, to tell our own telegrams from another
+        # product's where the transport hands the echo on.
+        self._ours: Deque[Tuple[bytes, float]] = collections.deque(maxlen=64)
 
     def start(self) -> None:
         self.transport.start(self._on_telegram)
@@ -308,6 +312,12 @@ class MlBus:
                 time.sleep(wait)
             self.transport.send(telegram)
             self._last_send = time.monotonic()
+            self._ours.append((telegram.raw, self._last_send))
+
+    def sent_by_us(self, tg: Telegram, within_s: float = 2.0) -> bool:
+        """Whether this telegram is one we sent a moment ago."""
+        now = time.monotonic()
+        return any(raw == tg.raw and now - t < within_s for raw, t in list(self._ours))
 
     def press(self, key: int, *, source: int = 0x8D, frm: int = 0x06, to: int = 0xC1,
               gap_s: Optional[float] = None, dest: int = 0x01) -> None:

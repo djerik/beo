@@ -881,9 +881,20 @@ def listener_key(code):
     """A key pressed on a product that plays our sound, handed to us as the
     machine's own keys are. It goes the way the app's command goes.
 
-    The digits are the machine's own: a digit alone is a disc, and GO
-    followed by one or two digits is a track on it.
+    On the discs a digit alone is a disc, and GO followed by one or two
+    digits is a track on it. On any other source a digit is that source's:
+    a station on the radio.
     """
+    if 0 <= code <= 9 and _active["source"] is not None:
+        with _track_entry_lock:
+            _track_entry["digits"], _track_entry["at"] = "", 0.0
+        log.info("     -> digit %d, from a listener, for %s", code, _active["source"])
+        if _ml is not None:
+            try:
+                _ml.press(str(code))
+            except Exception as e:                      # noqa: BLE001
+                log.warning("     -> ML: digit %d not sent (%s)", code, e)
+        return
     if code in LISTENER_GO:
         with _track_entry_lock:
             _track_entry["digits"], _track_entry["at"] = "", time.monotonic()

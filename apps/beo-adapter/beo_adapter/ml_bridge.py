@@ -71,6 +71,10 @@ class MlBridge(facade.MlBackend):
         # must only be woken by an explicit app or user action.
         self.source_center: Optional[SourceCenter] = (SourceCenter(self.bus, clock_interval_s=0)
                                                        if source_center else None)
+        # The display is written either way: the machine shows text for the
+        # source it plays whoever sends it.
+        self.display: SourceCenter = self.source_center or SourceCenter(
+            self.bus, clock_interval_s=0, serves=False)
         # The app's volume is a number and the machine takes steps, without
         # saying where it stands. So the number the app last set is taken as
         # where it is, and a new one is walked to from there.
@@ -110,6 +114,8 @@ class MlBridge(facade.MlBackend):
             self.source_center.on_standby.append(self._network_source_left)
             self.source_center.on_release.append(self._network_source_left)
             self.source_center.start()
+        else:
+            self.display.start()
         self._stop = threading.Event()
         threading.Thread(target=self._volume_walker, name="ml-volume", daemon=True).start()
         log.info("MasterLink bridge up (%s, %s%s)", type(self.bus.transport).__name__, self.profile.name,
@@ -118,8 +124,7 @@ class MlBridge(facade.MlBackend):
     def close(self) -> None:
         self._stop.set()
         self._volume_wake.set()
-        if self.source_center:
-            self.source_center.close()
+        self.display.close()
         self.player.close()
         self.bus.unsubscribe(self._all_off)
         self.bus.close()
@@ -288,12 +293,10 @@ class MlBridge(facade.MlBackend):
     def show_on_display(self, lines: list) -> None:
         """What plays from the machine's own discs, for its display, as a
         network source's title is shown; no lines and it shows its own."""
-        if self.source_center is not None:
-            self.source_center.show_own(self.profile.main.code, lines)
+        self.display.show_own(self.profile.main.code, lines)
 
     def display_style(self, first_line_only: bool, scroll_step_s) -> None:
-        if self.source_center is not None:
-            self.source_center.display_style(first_line_only, scroll_step_s)
+        self.display.display_style(first_line_only, scroll_step_s)
 
     def network_source_playing(self, lines: list) -> None:
         """What the network source plays now, for the machine's display."""
@@ -471,6 +474,11 @@ class MlBridge(facade.MlBackend):
     def press(self, key) -> None:
         if isinstance(key, int):
             self.bus.press(Beo4(key))
+            return
+        if isinstance(key, str) and len(key) == 1 and key.isdigit():
+            # A digit for the source playing, addressed to it: a disc on the
+            # discs, a preset on the radio.
+            self._key(Beo4(int(key)))
             return
         k = KEYS.get(key)
         if k is None:

@@ -5,6 +5,29 @@ the application share one version.
 
 ## Unreleased
 
+### Added
+
+- **The log says when the machine waits for a television.** A machine set
+  up for a television (option 0) asks the video master before it plays.
+  When nothing answers, the log says so, and that a machine with no
+  television on Master Link should be set to option 1.
+
+- **Text on the machine's display without being the Source Center.** A
+  recognised disc's artist and title go to the machine's display also with
+  *Be the Source Center* switched off: the machine shows text sent for the
+  source it plays. While another product speaks as Source Center, the
+  product sends none, and the log says so. Not tried on the machine without
+  the role yet.
+
+### Fixed
+
+- **A digit on another source than the discs chose a disc.** A digit from a
+  product playing along, or from a remote, picks a station on internet radio
+  and a preset on the machine's radio. It is a disc only while the discs
+  play.
+- **The Source Center answered an address that does not exist.** It listens
+  to its own address only.
+
 ## 0.6.1 — 2026-12-29
 
 ### Added

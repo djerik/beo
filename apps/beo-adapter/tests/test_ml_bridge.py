@@ -177,6 +177,9 @@ def test_the_radio_is_connected_to_and_shown_when_the_machine_says_so(monkeypatc
     # already: connected to it, nothing more is asked
     br.press("skip")
     assert wait(lambda: fake.sent[-1].body[-2:] == bytes([0x6F, Beo4.STEP_UP]))
+    # and so is a digit: a preset on the radio
+    br.press("4")
+    assert wait(lambda: fake.sent[-1].body[-2:] == bytes([0x6F, Beo4.DIGIT_4]))
     br.request_audio()
     time.sleep(0.2)
     assert len(connects(fake, 0x6F)) == 1
@@ -402,6 +405,24 @@ def test_a_listeners_digit_chooses_the_disc_and_the_rest_do_nothing(monkeypatch)
     facade.listener_key(0x09)
     facade.listener_key(0x00)
     assert facade._active == before
+
+
+def test_a_listeners_digit_on_another_source_is_that_source_s_and_no_disc(monkeypatch):
+    monkeypatch.setattr(facade, "_active", dict(facade._active, source="RADIO", state="started", cd=2, track=5))
+    monkeypatch.setattr(facade, "_beolink_out", None)
+    monkeypatch.setattr(facade.notifier, "send", lambda name, data: None)
+    pressed, discs = [], []
+    monkeypatch.setattr(facade, "_ml", type("Ml", (), {"press": staticmethod(pressed.append),
+                                                      "select_disc": staticmethod(discs.append),
+                                                      "goto_track": staticmethod(discs.append)})())
+    monkeypatch.setattr(facade, "ml_select_disc", discs.append)
+    facade.listener_key(0x03)
+    facade.listener_key(0x20)                           # GO means nothing on the radio
+    facade.listener_key(0x07)
+    facade.listener_key(0x00)
+    assert pressed == ["3", "7", "0"]
+    assert discs == []
+    assert (facade._active["source"], facade._active["cd"]) == ("RADIO", 2)
 
 
 def test_go_then_digits_from_a_listener_is_a_track_and_a_digit_alone_a_disc(monkeypatch):
@@ -748,3 +769,14 @@ def test_everything_switched_off_by_the_television_switches_the_product_off(monk
         assert wait(lambda: gone == [False])
     finally:
         br.close()
+
+
+def test_the_disc_s_text_reaches_the_display_without_the_source_center_role():
+    fake = Fake()
+    br = MlBridge(BS9000, transport=fake, source_center=False)
+    br.start()
+    assert br.source_center is None
+    br.show_on_display(["CD 2 TRACK 3", "Artist", "Song"])
+    head = "83c2012c008d000611000302"
+    assert wait(lambda: any(t.hex.startswith(head) for t in fake.sent))
+    br.close()

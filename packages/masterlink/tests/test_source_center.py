@@ -147,3 +147,45 @@ def test_no_request_means_wake_false(fake_bus):
     sc = SourceCenter(bus, clock_interval_s=0)
     sc.start()
     assert sc.wake(N_RADIO, timeout=0.1) is False
+
+
+def test_without_the_role_the_display_is_written_and_nothing_answered(fake_bus):
+    bus, tr = fake_bus
+    sc = SourceCenter(bus, gap_s=0.0, clock_interval_s=0, page_s=0.01, scroll_step_s=0.0, scroll_hold_s=0.01,
+                      serves=False)
+    asked = []
+    sc.on_request.append(asked.append)
+    sc.start()
+    sc.show_own(0x8D, ["Artist", "Song"])
+    assert wait_until(lambda: len(texts_for(tr, 0x8D)) >= 2)
+    # its own text coming back is not another Source Center
+    tr.inject(tr.sent[0], delay=0.0)
+    n = len(texts_for(tr, 0x8D))
+    assert wait_until(lambda: len(texts_for(tr, 0x8D)) > n + 1)
+    # the machine asking for N.MUSIC is not ours to answer
+    request = Telegram.from_body_hex("c2c1010b7a00006c0a01000000000202010002")
+    n = len(tr.sent)
+    tr.inject(request, delay=0.0)
+    wait_until(lambda: False, timeout=0.1)
+    assert asked == [] and not any(t.hex.startswith("c1c2011400") for t in tr.sent[n:])
+    sc.close()
+
+
+def test_another_source_center_keeps_our_text_off_the_display(fake_bus, monkeypatch):
+    from beo.masterlink.roles import source_center
+    monkeypatch.setattr(source_center, "OTHER_CENTER_S", 0.3)
+    bus, tr = fake_bus
+    sc = SourceCenter(bus, gap_s=0.0, clock_interval_s=0, page_s=0.01, scroll_step_s=0.0, scroll_hold_s=0.01,
+                      serves=False)
+    sc.start()
+    other = Telegram.from_body_hex("83c2012c007a000611000302010000" + b"NOT OURS    ".hex())
+    tr.inject(other, delay=0.0)
+    wait_until(lambda: False, timeout=0.05)
+    sc.show_own(0x8D, ["Artist", "Song"])
+    assert not wait_until(lambda: texts_for(tr, 0x8D), timeout=0.15)
+    # once it has been quiet a while, the text is ours again
+    sc.show_own(0x8D, ["Artist", "Song", "Again"])
+    wait_until(lambda: False, timeout=0.3)
+    sc.show_own(0x8D, ["Artist", "Song"])
+    assert wait_until(lambda: texts_for(tr, 0x8D))
+    sc.close()

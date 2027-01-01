@@ -47,8 +47,8 @@ from .codec import (AUDIO_MASTER, LINK_NODE, Beo4, Clock, LinkConnectStatus, Pla
                     decode_clock, decode_display, decode_distributed_source, decode_link_connect_status,
                     decode_nak, decode_status_info, is_global_release, link_connect_standby, link_standby,
                     master_present_question, request, link_room_source_request, release_audio_master,
-                    source_control, PL_DISTRIBUTED_SOURCE, PL_MASTER_PRESENT, PL_NAK, PL_STATUS_INFO, RESP,
-                    SRC_CD)
+                    source_control, PL_DISTRIBUTED_SOURCE, PL_MASTER_PRESENT, PL_NAK, PL_STATUS_INFO, REQ, RESP,
+                    SRC_CD, VIDEO_MASTER)
 from .lock import LinkLock
 from .profiles import MusicSystemProfile, Source
 
@@ -78,6 +78,10 @@ CLEAR_QUEUE = {OpKind.STOP, OpKind.STANDBY}
 SOURCE_NAMED_S = 3.0
 # How long the master has to answer the presence question.
 PRESENT_S = 1.0
+# How long a video master has to answer the machine's question for it, and
+# how seldom the log says again that none does.
+VIDEO_MASTER_ANSWER_S = 1.0
+NO_VIDEO_MASTER_LOG_S = 600.0
 
 
 @dataclass(frozen=True)
@@ -146,6 +150,9 @@ class MusicSystem:
         # when we are not connected.
         self.connected: Optional[int] = None
         self._connecting = False
+        self._video_master_asked = 0
+        self._video_master_answered = 0
+        self._no_video_master_logged = float("-inf")
 
     # ------------------------------------------------------------ lifecycle
     def start(self) -> None:
@@ -164,6 +171,9 @@ class MusicSystem:
 
     # ------------------------------------------------------------ incoming
     def _on_telegram(self, tg: Telegram) -> None:
+        if tg.payload_type == PL_MASTER_PRESENT:
+            self._video_master_question(tg)
+            return
         if is_global_release(tg):
             self.connected = None
             return
@@ -190,6 +200,30 @@ class MusicSystem:
         clk = decode_clock(tg)
         if clk is not None:
             self._set(replace(self.state, clock=clk))
+
+    def _video_master_question(self, tg: Telegram) -> None:
+        """A machine set up for a television (option 0) asks the video master
+        before it plays. With none on the bus to answer, it waits, and the
+        log says what to change."""
+        if tg.frm == AUDIO_MASTER and tg.to == VIDEO_MASTER and tg.typ == REQ:
+            self._video_master_asked += 1
+            asked = self._video_master_asked
+            timer = threading.Timer(VIDEO_MASTER_ANSWER_S, self._video_master_silent, args=(asked,))
+            timer.daemon = True
+            timer.start()
+        elif tg.frm == VIDEO_MASTER and tg.to == AUDIO_MASTER and tg.typ == RESP:
+            self._video_master_answered = self._video_master_asked
+
+    def _video_master_silent(self, asked: int) -> None:
+        if self._video_master_answered >= asked or self._stop.is_set():
+            return
+        now = time.monotonic()
+        if now - self._no_video_master_logged < NO_VIDEO_MASTER_LOG_S:
+            return
+        self._no_video_master_logged = now
+        log.warning("the machine asks for a video master and none answers: it waits for a "
+                    "television before it plays. With no television on Master Link, set the "
+                    "machine to option 1")
 
     def _link_status(self, st: LinkConnectStatus) -> None:
         """The master's word on our link. While we connect, the connection
